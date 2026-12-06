@@ -87,4 +87,4 @@ The product flow was informed by the public [Mapped product page](https://mpped.
 
 ## Submission note
 
-The assignment asks for a separate Google Doc copy of METHODOLOGY.md with access set to Anyone with the link — Viewer. Create and share that document manually before submitting; this repository contains the editable source note.
+The separate [Founderline — Methodology Google Doc](https://docs.google.com/document/d/1kRc4Va7ZTtlKUPpgKyrPAr_SCMOZmAECsS8c63RFWJQ/edit?usp=sharing) is set to **Anyone with the link — Viewer**. The editable source is [METHODOLOGY.md](METHODOLOGY.md).
