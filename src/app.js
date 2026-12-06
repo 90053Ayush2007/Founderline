@@ -1,14 +1,20 @@
-const STORE_KEY = 'founderline.workspace.v1';
+import { matchCandidateFounder, MATCH_WEIGHTS, normalizeText } from './matching.mjs';
+import { generateDraft, getPersonalizationSignals } from './drafts.mjs';
+import { getBrowserStorage, loadWorkspace, saveWorkspace } from './storage.mjs';
+import { validateStartupDataset } from './data-validation.mjs';
+import { createSelfTestMailto, isValidEmailAddress } from './mailto.mjs';
+import { buildWorkspaceExport } from './export.mjs';
+
 const initialProfile = {
   isDemo: true,
   name: 'Aarav Demo',
   role: 'Early-career software engineer',
   city: 'Bengaluru',
-  education: 'Sample only — replace with your own',
-  experience: 'Sample only — replace with your own',
+  education: '',
+  experience: '',
   skills: 'TypeScript, React, Python, product building',
-  interests: 'Developer tools, Applied AI, Fintech, Climate tech',
-  project: 'A sample project that turns a rough workflow into a usable tool.',
+  interests: 'Developer tools, Applied AI',
+  project: '',
   target: 'Founding engineering, full-stack product work',
   testEmail: ''
 };
@@ -20,26 +26,39 @@ const sampleState = () => ({
   drafts: {},
   selected: null,
   matchFilter: 'All',
-  toast: ''
+  toast: '',
+  recoveryRecords: []
 });
 
 let startups = [];
-let state;
+let dataError = '';
+let dataWarnings = [];
 const root = document.querySelector('#app');
-
+let returnFocusAfterDrawerClose = false;
+let drawerReturnTarget = null;
 try {
-  const stored = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-  state = stored && stored.profile && Array.isArray(stored.pipeline)
-    ? { ...sampleState(), ...stored, selected: null, toast: '' }
-    : sampleState();
-} catch {
-  state = sampleState();
+  const response = await fetch(new URL('../data/startups.json', import.meta.url), { cache: 'no-store' });
+  if (!response.ok) throw new Error(`Startup data could not be loaded (${response.status}).`);
+  startups = await response.json();
+  const validation = validateStartupDataset(startups);
+  if (validation.errors.length) throw new Error(validation.errors.join(' '));
+  dataWarnings = validation.warnings;
+} catch (error) {
+  dataError = error instanceof Error ? error.message : 'Startup data could not be loaded.';
+  startups = [];
 }
 
-startups = await fetch(new URL('../data/startups.json', import.meta.url), { cache: 'no-store' }).then(async (r) => {
-  if (!r.ok) throw new Error(`Could not load the startup sample (${r.status}).`);
-  return r.json();
-});
+const storage = getBrowserStorage();
+const loadedWorkspace = loadWorkspace(storage, sampleState(), startups);
+let state = loadedWorkspace.state;
+dataWarnings = [...dataWarnings, ...loadedWorkspace.warnings.filter((warning) => !warning.startsWith('Workspace schema'))];
+const storageStatus = {
+  available: loadedWorkspace.storageAvailable,
+  warning: loadedWorkspace.warnings.filter((warning) => !warning.startsWith('Workspace schema')).join(' '),
+  recoveryRaw: loadedWorkspace.recoveryRaw,
+  recoveryBackupKey: null,
+  sourceKey: loadedWorkspace.sourceKey
+};
 const founderCount = startups.reduce((count, company) => count + company.founders.length, 0);
 const sourcedFounderCount = startups.reduce((count, company) => count + company.founders.filter((founder) => founder.background && founder.backgroundSourceUrl).length, 0);
 
@@ -50,13 +69,16 @@ const navItems = [
   { id: 'pipeline', label: 'Outreach log', icon: 'inbox' },
   { id: 'methodology', label: 'Methodology', icon: 'book' }
 ];
-const stageOptions = ['Saved', 'Draft ready', 'Test opened', 'Contacted', 'Replied', 'Meeting', 'Paused'];
+const stageOptions = ['Saved', 'Draft', 'Ready for review', 'Test sent', 'Contacted', 'Replied', 'Follow-up required', 'Closed', 'Meeting', 'Paused'];
 const stageClass = {
   'Saved': 'stage-saved',
-  'Draft ready': 'stage-draft',
-  'Test opened': 'stage-test',
+  'Draft': 'stage-draft',
+  'Ready for review': 'stage-review',
+  'Test sent': 'stage-test',
   'Contacted': 'stage-contacted',
   'Replied': 'stage-replied',
+  'Follow-up required': 'stage-follow-up',
+  'Closed': 'stage-closed',
   'Meeting': 'stage-meeting',
   'Paused': 'stage-paused'
 };
@@ -87,17 +109,55 @@ function esc(value = '') {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 }
 
-function cleanList(value = '') {
-  return String(value).split(',').map((item) => item.trim()).filter(Boolean);
-}
-
-function normalize(value = '') {
-  return String(value).toLocaleLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-}
-
 function persist() {
-  const { page, profile, pipeline, drafts, matchFilter } = state;
-  localStorage.setItem(STORE_KEY, JSON.stringify({ page, profile, pipeline, drafts, matchFilter }));
+  const result = saveWorkspace(storage, state, { recoveryRaw: storageStatus.recoveryRaw, oldSourceKey: storageStatus.sourceKey });
+  if (result.recoveryKey) {
+    storageStatus.recoveryBackupKey = result.recoveryKey;
+    storageStatus.recoveryRaw = '';
+  }
+  if (result.ok) {
+    storageStatus.available = true;
+    storageStatus.warning = '';
+    storageStatus.recoveryRaw = '';
+    storageStatus.sourceKey = null;
+  } else {
+    storageStatus.warning = result.reason === 'quota'
+      ? 'Browser storage is full. Your recent changes remain on this page, but refresh could lose them; export a workspace backup before clearing old data.'
+      : result.reason === 'unavailable'
+        ? 'Browser storage is unavailable. Your changes remain in memory until this page closes; export a workspace backup.'
+        : 'Workspace changes could not be saved. Your recent edits remain on this page; export a workspace backup before refreshing.';
+  }
+  syncPersistenceUI();
+  return result.ok;
+}
+
+function syncPersistenceUI() {
+  const indicator = document.querySelector('.local-indicator');
+  if (indicator) {
+    indicator.classList.toggle('local-warning', Boolean(storageStatus.warning));
+    indicator.lastChild.textContent = storageStatus.warning ? ' Not saved' : ' Saved locally';
+  }
+  let notice = document.querySelector('.storage-notice');
+  if (!storageStatus.warning) { notice?.remove(); return; }
+  if (!notice) {
+    notice = document.createElement('div');
+    notice.className = 'storage-notice';
+    notice.setAttribute('role', 'alert');
+    const pageWrap = document.querySelector('.page-wrap');
+    pageWrap?.prepend(notice);
+  }
+  notice.replaceChildren();
+  const message = document.createElement('span');
+  const title = document.createElement('strong');
+  title.textContent = 'Workspace not fully saved';
+  const detail = document.createElement('small');
+  detail.textContent = `${storageStatus.warning}${storageStatus.recoveryRaw || storageStatus.recoveryBackupKey ? ' Original saved text is included in a recovery export.' : ''}`;
+  message.append(title, detail);
+  const exportButton = document.createElement('button');
+  exportButton.className = 'button button-small button-secondary';
+  exportButton.dataset.action = 'export-data';
+  exportButton.textContent = 'Export workspace';
+  notice.append(message, exportButton);
 }
 
 function notify(message) {
@@ -110,26 +170,11 @@ function notify(message) {
   }, 2600);
 }
 
-function profileTerms() {
-  return [...cleanList(state.profile.interests), ...cleanList(state.profile.skills), ...cleanList(state.profile.target)];
+function matchFor(startup, founder) { return matchCandidateFounder(state.profile, startup, founder); }
+function overlapsFor(startup, founder = startup.founders[0]) {
+  return matchFor(startup, founder).signals.flatMap((signal) => signal.matches).slice(0, 5);
 }
-
-function overlapsFor(startup) {
-  const profile = state.profile;
-  const companyTags = startup.matchTags.map(normalize);
-  const terms = profileTerms();
-  const overlaps = terms.filter((term) => {
-    const normalized = normalize(term);
-    return normalized.length > 2 && companyTags.some((tag) => tag === normalized || tag.includes(normalized) || normalized.includes(tag));
-  });
-  return [...new Set(overlaps.map((term) => term.trim()))];
-}
-
-function scoreFor(startup) {
-  const overlapCount = overlapsFor(startup).length;
-  const cityMatch = state.profile.city && normalize(state.profile.city).includes(normalize(startup.city));
-  return Math.min(96, 54 + Math.min(5, overlapCount) * 8 + (cityMatch ? 4 : 0));
-}
+function scoreFor(startup, founder = startup.founders[0]) { return matchFor(startup, founder).score; }
 
 function sortedStartups() {
   return [...startups].sort((a, b) => scoreFor(b) - scoreFor(a) || a.company.localeCompare(b.company));
@@ -137,27 +182,31 @@ function sortedStartups() {
 
 function rankedPeople() {
   return startups.flatMap((startup) => startup.founders.map((founder) => ({ startup, founder })))
-    .sort((a, b) => scoreFor(b.startup) - scoreFor(a.startup) || a.startup.company.localeCompare(b.startup.company) || a.founder.name.localeCompare(b.founder.name));
-}
-
-function contactsFor(startupId) {
-  return state.pipeline.filter((contact) => contact.candidateId === startupId);
+    .sort((a, b) => scoreFor(b.startup, b.founder) - scoreFor(a.startup, a.founder) || a.startup.company.localeCompare(b.startup.company) || a.founder.name.localeCompare(b.founder.name));
 }
 
 function findStartup(id) {
   return startups.find((startup) => startup.id === id);
 }
 
-function contactExists(startupId, founderName) {
-  return state.pipeline.some((contact) => contact.candidateId === startupId && contact.founderName === founderName);
+function findFounder(startupId, founderIdOrName) {
+  return findStartup(startupId)?.founders.find((person) => person.id === founderIdOrName || person.name === founderIdOrName);
 }
 
-function getContact(startupId, founderName) {
-  return state.pipeline.find((contact) => contact.candidateId === startupId && contact.founderName === founderName);
+function contactExists(startupId, founderIdOrName) {
+  const founder = findFounder(startupId, founderIdOrName);
+  if (!founder) return false;
+  return state.pipeline.some((contact) => contact.candidateId === startupId && (contact.founderId === founder?.id || contact.founderName === founder?.name));
 }
 
-function getDraftKey(startupId, founderName) {
-  return `${startupId}::${founderName}`;
+function getContact(startupId, founderIdOrName) {
+  const founder = findFounder(startupId, founderIdOrName);
+  if (!founder) return undefined;
+  return state.pipeline.find((contact) => contact.candidateId === startupId && (contact.founderId === founder?.id || contact.founderName === founder?.name));
+}
+
+function getDraftKey(startupId, founderId) {
+  return `${startupId}::${founderId}`;
 }
 
 function htmlAttr(value) {
@@ -167,6 +216,7 @@ function htmlAttr(value) {
 function appShell() {
   const active = navItems.find((item) => item.id === state.page) || (state.page === 'compose' ? { label: 'Review a draft' } : navItems[0]);
   const pipelineCount = state.pipeline.filter((contact) => contact.stage !== 'Paused').length;
+  const persistenceWarning = storageStatus.warning ? `<div class="storage-notice" role="alert"><span><strong>Workspace not fully saved</strong><small>${esc(storageStatus.warning)}${storageStatus.recoveryRaw ? ' The original saved text is included in a recovery export.' : ''}</small></span><button class="button button-small button-secondary" data-action="export-data">Export workspace</button></div>` : '';
   const demoBanner = state.profile.isDemo ? `
     <div class="demo-banner" role="note">
       <span class="demo-banner-mark">${icon('spark', 16)}</span>
@@ -194,9 +244,9 @@ function appShell() {
       <main class="main-area">
         <header class="topbar">
           <div class="breadcrumbs"><span>Workspace</span>${icon('chevron', 14)}<strong>${active.label}</strong></div>
-          <div class="topbar-actions"><span class="local-indicator"><span></span> Saved locally</span><button class="avatar-button" data-page="profile" aria-label="Open profile">${esc((state.profile.name || 'Y').slice(0, 1).toUpperCase())}</button></div>
+          <div class="topbar-actions"><span class="local-indicator ${storageStatus.warning ? 'local-warning' : ''}"><span></span> ${storageStatus.warning ? 'Not saved' : 'Saved locally'}</span><button class="avatar-button" data-page="profile" aria-label="Open profile">${esc((state.profile.name || 'Y').slice(0, 1).toUpperCase())}</button></div>
         </header>
-        <div class="page-wrap">${demoBanner}<div id="page-content">${renderPage()}</div></div>
+        <div class="page-wrap">${persistenceWarning}${dataWarnings.length ? `<div class="data-notice" role="status">${esc(dataWarnings.join(' '))}</div>` : ''}${demoBanner}<div id="page-content">${renderPage()}</div></div>
       </main>
       <nav class="mobile-nav" aria-label="Mobile navigation">${navItems.filter((item) => ['overview', 'matches', 'pipeline', 'profile'].includes(item.id)).map((item) => `<button class="mobile-nav-item ${state.page === item.id ? 'active' : ''}" data-page="${item.id}" aria-label="${esc(item.label)}" aria-current="${state.page === item.id ? 'page' : 'false'}">${icon(item.icon, 19)}<span>${item.id === 'matches' ? 'Founders' : item.id === 'pipeline' ? 'Log' : item.label}</span></button>`).join('')}</nav>
       <div id="overlay-root"></div>
@@ -225,7 +275,8 @@ function renderOverview() {
   const ranked = sortedStartups();
   const tracked = state.pipeline.length;
   const draftCount = Object.keys(state.drafts).length;
-  const draftedContactCount = state.pipeline.filter((contact) => contact.stage === 'Draft ready').length;
+  const draftCountInLog = state.pipeline.filter((contact) => ['Draft', 'Ready for review'].includes(contact.stage)).length;
+  const testHandoffs = state.pipeline.filter((contact) => contact.testHandoffAt || contact.testOpenedAt).length;
   const first = ranked[0];
   const firstPerson = first.founders[0];
   const firstOverlap = overlapsFor(first);
@@ -240,19 +291,21 @@ function renderOverview() {
       <div class="hero-art" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit orbit-three"></div><div class="orbit-core"><span>you</span><i></i></div><div class="orbit-node node-one"><span class="node-initial">${esc(firstPerson.firstName.slice(0, 1))}</span><b>${esc(firstPerson.firstName)}</b><small>${esc(first.company)}</small></div><div class="orbit-node node-two"><span class="node-initial node-coral">P</span><b>Public signal</b><small>${esc(first.sector)}</small></div><div class="orbit-node node-three"><span class="node-initial node-gold">01</span><b>Shared ground</b><small>${firstOverlap.length ? esc(firstOverlap[0]) : 'Your interests'}</small></div><div class="art-caption">A good email begins with something true.</div></div>
     </section>
     <section class="stat-grid" aria-label="Workspace summary">
-      <div class="stat-card"><div class="stat-icon stat-sage">${icon('compass')}</div><div class="stat-label">RESEARCHED FOUNDERS</div><div class="stat-value">${founderCount}<span>people</span></div><div class="stat-foot">Across ${startups.length} source-linked startups</div></div>
-      <div class="stat-card"><div class="stat-icon stat-peach">${icon('mail')}</div><div class="stat-label">DRAFTS IN YOUR VOICE</div><div class="stat-value">${draftCount}<span>saved</span></div><div class="stat-foot">${draftedContactCount ? `${draftedContactCount} ready in your outreach log` : 'Nothing is sent automatically'}</div></div>
-      <div class="stat-card"><div class="stat-icon stat-blue">${icon('inbox')}</div><div class="stat-label">PEOPLE IN YOUR LOG</div><div class="stat-value">${tracked}<span>tracked</span></div><div class="stat-foot">${tracked ? 'Every follow-up, in one place' : 'Add someone when you are ready'}</div></div>
+      <div class="stat-card"><div class="stat-icon stat-sage">${icon('compass')}</div><div class="stat-label">SOURCED FOUNDERS</div><div class="stat-value">${founderCount}<span>people</span></div><div class="stat-foot">Across ${startups.length} inspectable companies</div></div>
+      <div class="stat-card"><div class="stat-icon stat-peach">${icon('mail')}</div><div class="stat-label">DRAFTS CREATED</div><div class="stat-value">${draftCount}<span>saved</span></div><div class="stat-foot">${draftCountInLog} in your outreach log</div></div>
+      <div class="stat-card"><div class="stat-icon stat-blue">${icon('inbox')}</div><div class="stat-label">TEST HAND-OFFS</div><div class="stat-value">${testHandoffs}<span>opened</span></div><div class="stat-foot">Email app opened; send is unconfirmed</div></div>
+      <div class="stat-card"><div class="stat-icon stat-sage">${icon('check')}</div><div class="stat-label">PEOPLE SAVED</div><div class="stat-value">${tracked}<span>tracked</span></div><div class="stat-foot">Statuses and notes are manual</div></div>
     </section>
-    <section class="section-heading"><div><div class="eyebrow">A GOOD PLACE TO BEGIN</div><h2>Signals worth exploring</h2><p>Early suggestions, ranked by the interests in your profile.</p></div><button class="text-button" data-page="matches">See all ${startups.length} startups ${icon('arrow', 16)}</button></section>
+    <section class="section-heading"><div><div class="eyebrow">A GOOD PLACE TO BEGIN</div><h2>Signals worth exploring</h2><p>Ranked on direct overlaps with facts in your profile.</p></div><button class="text-button" data-page="matches">See all ${startups.length} startups ${icon('arrow', 16)}</button></section>
     <section class="preview-grid">${ranked.slice(0, 3).map((startup, index) => previewCard(startup, index)).join('')}</section>
     <section class="bottom-callout"><div class="callout-symbol">${icon('check', 18)}</div><div><strong>Keep the first step small.</strong><p>Take one source, one genuine point of overlap, and one specific question into every conversation.</p></div><button class="text-button" data-page="methodology">See how matches work ${icon('arrow', 15)}</button></section>`;
 }
 
 function previewCard(startup, index) {
   const founder = startup.founders[0];
-  const overlap = overlapsFor(startup);
-  return `<article class="preview-card"><div class="preview-top"><span class="rank-number">0${index + 1}</span><span class="fit-pill">${scoreFor(startup)}% signal</span></div><div class="company-name-row"><span class="company-mark mark-${index % 5}">${esc(startup.company.slice(0, 1))}</span><span><strong>${esc(startup.company)}</strong><small>${esc(startup.sector)}</small></span></div><div class="preview-person"><span class="person-avatar avatar-${index % 5}">${esc(founder.firstName.slice(0, 1))}</span><span><strong>${esc(founder.name)}</strong><small>${esc(founder.role)}</small></span><button class="icon-button" data-action="details" data-id="${startup.id}" aria-label="View ${esc(founder.name)}">${icon('arrow', 16)}</button></div><div class="overlap-row">${overlap.length ? `<span class="overlap-dot"></span><span>${esc(overlap[0])} in common</span>` : `<span class="overlap-dot muted"></span><span>Add profile interests for a clearer match</span>`}</div></article>`;
+  const match = matchFor(startup, founder);
+  const overlap = match.signals.flatMap((signal) => signal.matches);
+  return `<article class="preview-card"><div class="preview-top"><span class="rank-number">0${index + 1}</span><span class="fit-pill">${match.score}% signal</span></div><div class="company-name-row"><span class="company-mark mark-${index % 5}">${esc(startup.company.slice(0, 1))}</span><span><strong>${esc(startup.company)}</strong><small>${esc(startup.sector)}</small></span></div><div class="preview-person"><span class="person-avatar avatar-${index % 5}">${esc(founder.firstName.slice(0, 1))}</span><span><strong>${esc(founder.name)}</strong><small>${esc(founder.role)}</small></span><button class="icon-button" data-action="details" data-id="${esc(startup.id)}" data-founder-id="${esc(founder.id)}" aria-label="View ${esc(founder.name)}">${icon('arrow', 16)}</button></div><div class="overlap-row">${overlap.length ? `<span class="overlap-dot"></span><span>${esc(overlap[0])} overlaps</span>` : `<span class="overlap-dot muted"></span><span>No direct overlap found yet</span>`}</div></article>`;
 }
 
 function renderMatches() {
@@ -260,59 +313,44 @@ function renderMatches() {
   const ranked = rankedPeople();
   const filters = allSectors.map((sector) => `<button class="filter-chip ${state.matchFilter === sector ? 'active' : ''}" data-action="filter" data-filter="${esc(sector)}">${esc(sector)}</button>`).join('');
   return `
-    ${pageTitle('THE FOUNDER INDEX', 'Find the right first conversation', 'A small, researched sample of Indian product companies. Each founder and company signal has a primary source; email addresses are deliberately left unknown unless they have been verified.')}
+    ${pageTitle('THE FOUNDER INDEX', 'Find the right first conversation', 'Each score comes from direct overlap between your profile and published evidence. It describes relevance signals, not hiring odds.')}
     <section class="index-summary"><div class="index-summary-main"><span class="index-summary-icon">${icon('compass', 22)}</span><span><b>${startups.length} companies · ${founderCount} founders</b><small>People, backgrounds and company facts have their own source links.</small></span></div><span class="source-status"><span></span> ${sourcedFounderCount}/${founderCount} founder profiles sourced</span></section>
     <div class="matches-toolbar"><div class="search-field">${icon('search', 17)}<input id="match-search" type="search" placeholder="Search founders, companies, or background" aria-label="Search founders, companies, or background" /></div><span class="sort-note">${icon('spark', 16)} Ranked by stated interests, not hiring likelihood</span></div>
     <div class="filter-scroller"><div class="filter-list">${filters}</div></div>
-    <section id="matches-list" class="matches-list">${ranked.map(({ startup, founder }, index) => matchCard(startup, founder, index)).join('')}</section>
+    <section id="matches-list" class="matches-list">${ranked.map(({ startup, founder }, index) => matchCard(startup, founder, index)).join('')}<p class="matches-empty" id="matches-empty" hidden>No founders match this search and filter. Try another term or choose All.</p></section>
     <section class="index-footnote"><span>${icon('check', 17)}</span><div><strong>Good data beats a big list.</strong> These eight companies were chosen for clear India roots and distinct product or engineering problems. None of the sample founder emails are guessed.</div><a href="/METHODOLOGY.md" target="_blank" rel="noreferrer">Read the sourcing note ${icon('external', 14)}</a></section>`;
 }
 
 function matchCard(startup, founder, index) {
-  const overlap = overlapsFor(startup);
-  const tracked = contactExists(startup.id, founder.name);
-  const description = overlap.length
-    ? `Your profile mentions ${overlap.slice(0, 2).map(esc).join(' and ')}.`
-    : 'A sourced company signal to explore; add a related interest to sharpen this match.';
-  return `<article class="match-card" data-match-card data-sector="${esc(startup.sector)}" data-search="${esc(normalize(`${startup.company} ${startup.sector} ${startup.focus} ${founder.name} ${founder.role} ${founder.background}`))}">
+  const match = matchFor(startup, founder);
+  const overlap = match.signals.flatMap((signal) => signal.matches);
+  const tracked = contactExists(startup.id, founder.id);
+  const description = match.hasDirectOverlap
+    ? match.signals.map((signal) => `${esc(signal.label)}: ${signal.matches.map(esc).join(', ')}`).join(' · ')
+    : 'No exact overlap in the profile and published evidence reviewed.';
+  return `<article class="match-card" data-match-card data-sector="${esc(startup.sector)}" data-search="${esc(normalizeText(`${startup.company} ${startup.sector} ${startup.focus} ${founder.name} ${founder.role} ${founder.background}`))}">
       <div class="match-rank"><span class="rank-number">${String(index + 1).padStart(2, '0')}</span><span>RANK</span></div>
       <div class="match-company"><div class="company-name-row"><span class="company-mark mark-${index % 5}">${esc(startup.company.slice(0, 1))}</span><span><strong>${esc(startup.company)}</strong><small>${esc(startup.sector)}</small></span></div><p>${esc(startup.focus)}</p><div class="match-meta"><span>${icon('compass', 14)} India roots: ${esc(startup.city)}</span><a href="${esc(startup.sourceUrl)}" target="_blank" rel="noreferrer">${icon('external', 13)} Source</a></div></div>
       <div class="match-person"><span class="person-avatar avatar-${index % 5}">${esc(founder.firstName.slice(0, 1))}</span><span><strong>${esc(founder.name)}</strong><small>${esc(founder.role)}</small><small class="email-state">${icon('clock', 12)} Email not sourced</small></span></div>
-      <div class="match-reason"><span class="fit-pill">${scoreFor(startup)}% signal</span><p>${description}</p><small>${overlap.length ? `Based on: ${overlap.slice(0, 2).map(esc).join(', ')}` : 'No personal overlap inferred'}</small></div>
-      <div class="match-actions"><button class="icon-button" data-action="details" data-id="${startup.id}" data-founder="${esc(founder.name)}" aria-label="Open ${esc(founder.name)} profile">${icon('external', 16)}</button><button class="button button-small button-secondary" data-action="add-contact" data-id="${startup.id}" data-founder="${esc(founder.name)}" ${tracked ? 'disabled' : ''}>${tracked ? 'In your log' : `${icon('plus', 15)} Add to log`}</button></div>
+      <div class="match-reason"><span class="fit-pill">${match.score}% relevance signal</span><p>${description}</p><small>${overlap.length ? `${overlap.length} direct overlap${overlap.length === 1 ? '' : 's'} · ${match.signals.reduce((sum, signal) => sum + signal.points, 0)}/100 weighted points` : 'Score is zero until a direct signal is found'}</small></div>
+      <div class="match-actions"><button class="icon-button" data-action="details" data-id="${esc(startup.id)}" data-founder-id="${esc(founder.id)}" aria-label="Open ${esc(founder.name)} profile">${icon('external', 16)}</button><button class="button button-small button-secondary" data-action="${tracked ? 'compose' : 'add-contact'}" data-id="${esc(startup.id)}" data-founder-id="${esc(founder.id)}">${tracked ? 'Write a note' : `${icon('plus', 15)} Add to log`}</button></div>
     </article>`;
 }
 
 function renderProfile() {
   const profile = state.profile;
   return `
-    ${pageTitle('YOUR STARTING POINT', 'Tell Founderline about you', 'Your profile stays in this browser. It only affects the match score and the drafts you choose to create.', button(`${icon('download', 16)} Export my data`, 'export-data', 'secondary'))}
+    ${pageTitle('YOUR STARTING POINT', 'Tell Founderline about you', 'Add only details you are comfortable using in a draft. A name, project, and education are optional; incomplete profiles still work.', button(`${icon('download', 16)} Export my data`, 'export-data', 'secondary'))}
     ${profile.isDemo ? `<div class="inline-notice notice-warm">${icon('spark', 17)} <span><strong>Example profile is active.</strong> The name, background and interests below are fictional placeholders. Replace them before using a draft.</span></div>` : ''}
     <form id="profile-form" class="profile-layout">
       <div class="profile-form-card"><div class="form-section-head"><span class="step-badge">01</span><div><h2>Your background</h2><p>A few specific facts give your note a point of view.</p></div></div>
-        <div class="form-grid"><label class="field"><span>Your name</span><input name="name" maxlength="80" value="${htmlAttr(profile.name)}" placeholder="e.g. Aditi Shah" required /></label><label class="field"><span>What do you do?</span><input name="role" maxlength="120" value="${htmlAttr(profile.role)}" placeholder="e.g. Final-year CS student" /></label><label class="field"><span>City or time zone</span><input name="city" maxlength="80" value="${htmlAttr(profile.city)}" placeholder="e.g. Bengaluru, India" /></label><label class="field"><span>Education (optional)</span><input name="education" maxlength="140" value="${htmlAttr(profile.education)}" placeholder="School and course, if relevant" /></label><label class="field field-full"><span>Skills <small>Separate with commas</small></span><input name="skills" maxlength="260" value="${htmlAttr(profile.skills)}" placeholder="e.g. React, Python, product design" /></label><label class="field field-full"><span>What are you curious about? <small>Separate with commas</small></span><input name="interests" maxlength="260" value="${htmlAttr(profile.interests)}" placeholder="e.g. developer tools, climate tech, fintech" /></label><label class="field field-full"><span>One project or experience you can discuss <small>Only include something true</small></span><textarea name="project" rows="4" maxlength="600" placeholder="What did you build, learn, or take ownership of?">${esc(profile.project)}</textarea></label><label class="field field-full"><span>What kind of role are you exploring? <small>Separate with commas</small></span><input name="target" maxlength="180" value="${htmlAttr(profile.target)}" placeholder="e.g. founding engineer, product engineering" /></label></div>
+        <div class="form-grid"><label class="field"><span>Your name <small>Optional</small></span><input name="name" maxlength="100" value="${htmlAttr(profile.name)}" placeholder="e.g. Aditi Shah" /></label><label class="field"><span>What do you do? <small>Optional</small></span><input name="role" maxlength="120" value="${htmlAttr(profile.role)}" placeholder="e.g. Final-year CS student" /></label><label class="field"><span>City or time zone <small>Optional</small></span><input name="city" maxlength="80" value="${htmlAttr(profile.city)}" placeholder="e.g. Bengaluru, India" /></label><label class="field"><span>Education (optional)</span><input name="education" maxlength="140" value="${htmlAttr(profile.education)}" placeholder="School and course, if relevant" /></label><label class="field field-full"><span>Skills <small>Separate with commas</small></span><input name="skills" maxlength="260" value="${htmlAttr(profile.skills)}" placeholder="e.g. React, Python, product design" /></label><label class="field field-full"><span>What are you curious about? <small>Separate with commas</small></span><input name="interests" maxlength="260" value="${htmlAttr(profile.interests)}" placeholder="e.g. developer tools, climate tech, fintech" /></label><label class="field field-full"><span>One project or experience you can discuss <small>Only include something true</small></span><textarea name="project" rows="4" maxlength="600" placeholder="What did you build, learn, or take ownership of?">${esc(profile.project)}</textarea></label><label class="field field-full"><span>What kind of role are you exploring? <small>Separate with commas</small></span><input name="target" maxlength="180" value="${htmlAttr(profile.target)}" placeholder="e.g. founding engineer, product engineering" /></label></div>
         <div class="form-grid experience-grid"><label class="field field-full"><span>Past company or relevant experience <small>Optional, include only what is useful</small></span><input name="experience" maxlength="200" value="${htmlAttr(profile.experience)}" placeholder="e.g. Internship at Acme, or a relevant role" /></label></div>
-        <div class="form-actions"><button type="submit" class="button button-primary">Save profile ${icon('arrow', 16)}</button><span>Nothing leaves this browser when you save.</span></div>
+        <div class="form-actions"><button type="submit" class="button button-primary">Save profile ${icon('arrow', 16)}</button><span>Saved in this browser when local storage is available.</span></div>
       </div>
       <aside class="profile-side"><div class="profile-side-card"><div class="eyebrow">YOUR DETAILS, YOUR CALL</div><h3>Write like a person, not a pitch deck.</h3><p>Share enough to make a short note specific. Leave out anything you would not want in an email.</p><div class="profile-guideline"><span>01</span><p><strong>Be concrete.</strong><br />“Built a class scheduling app” says more than “passionate builder.”</p></div><div class="profile-guideline"><span>02</span><p><strong>Keep it yours.</strong><br />Drafts are starting points. Rewrite anything that does not sound like you.</p></div><div class="profile-guideline"><span>03</span><p><strong>Test safely.</strong><br />A test message can only be addressed to an inbox you enter for yourself.</p></div></div><div class="profile-test-card"><div class="profile-test-icon">${icon('mail', 18)}</div><div><strong>Your test inbox</strong><p>Used only when you ask to open a test draft in your email app.</p></div><input name="testEmail" form="profile-form" type="email" value="${htmlAttr(profile.testEmail)}" placeholder="you@example.com" /></div>
         <button type="button" class="text-button reset-sample" data-action="reset-profile">${state.profile.isDemo ? 'Restore sample profile' : 'Start over with the example profile'}</button></aside>
     </form>`;
-}
-
-function generateDraft(startup, founderName) {
-  const founder = startup.founders.find((person) => person.name === founderName) || startup.founders[0];
-  const profile = state.profile;
-  const role = profile.role.trim();
-  const roleIntro = role
-    ? `${/^(a|an|the)\s/i.test(role) ? role.toLowerCase() : `${/^[aeiou]/i.test(role.trim()) ? 'an' : 'a'} ${role.toLowerCase()}`}, `
-    : '';
-  const skillTerms = cleanList(profile.skills).slice(0, 3);
-  const skillsLine = skillTerms.length ? ` My skills include ${skillTerms.join(', ')}.` : '';
-  const experienceLine = profile.experience.trim() && !profile.isDemo ? ` My relevant experience includes ${profile.experience.trim()}.` : '';
-  const projectLine = profile.project.trim() && !profile.isDemo ? ` One project I can share is ${profile.project.trim()}.` : '';
-  const interest = overlapsFor(startup)[0] || startup.sector.toLowerCase();
-  const body = `Hi ${founder.firstName},\n\nI’m ${profile.name || '[Your name]'}, ${roleIntro}exploring early-career opportunities around ${interest}.${skillsLine}${experienceLine}${projectLine}\n\nI came across your team’s work on ${startup.emailSignal}. I’m curious how you approach the engineering problems behind it. Would you be open to a short conversation?\n\nBest,\n${profile.name || '[Your name]'}`;
-  return { subject: `A question about ${startup.company}'s work`, body };
 }
 
 function renderCompose() {
@@ -321,11 +359,19 @@ function renderCompose() {
     state.page = 'matches';
     return renderMatches();
   }
-  const founderName = state.selected?.founderName || startup.founders[0].name;
-  const founder = startup.founders.find((person) => person.name === founderName) || startup.founders[0];
-  const key = getDraftKey(startup.id, founder.name);
-  const draft = state.drafts[key] || generateDraft(startup, founder.name);
-  const overlaps = overlapsFor(startup);
+  const founder = findFounder(startup.id, state.selected?.founderId) || startup.founders[0];
+  const key = getDraftKey(startup.id, founder.id);
+  const draft = state.drafts[key] || generateDraft(state.profile, startup, founder);
+  const match = matchFor(startup, founder);
+  const personalization = getPersonalizationSignals(state.profile, startup, founder, match);
+  const personalizationRows = personalization.map((signal) => `<li><span><b>${esc(signal.label)}</b><small>${esc(signal.evidence)}</small></span><p>${esc(signal.value)}</p></li>`).join('');
+  const sourceEntries = [
+    { url: startup.focusSourceUrl || startup.sourceUrl, name: startup.focusSourceName || startup.sourceName },
+    { url: startup.sourceUrl, name: startup.sourceName },
+    { url: founder.backgroundSourceUrl, name: founder.backgroundSourceName || 'Founder source' }
+  ].filter((source) => source.url);
+  const uniqueSources = [...new Map(sourceEntries.map((source) => [source.url, source])).values()];
+  const signalLinks = uniqueSources.map((source) => `<a class="source-link" href="${esc(source.url)}" target="_blank" rel="noreferrer">${icon('external', 14)} ${esc(source.name || 'Public source')}</a>`).join('');
   const safeTest = state.profile.testEmail.trim();
   return `
     <div class="compose-back"><button class="text-button" data-action="back-matches">${icon('arrow', 15)} Back to founders</button><span class="compose-stage">DRAFT · FOR YOUR REVIEW</span></div>
@@ -336,22 +382,23 @@ function renderCompose() {
         <label class="compose-field"><span>Subject</span><input name="subject" maxlength="150" value="${htmlAttr(draft.subject)}" required /></label>
         <label class="compose-field"><span>Message</span><textarea name="body" rows="16" maxlength="4000" required>${esc(draft.body)}</textarea></label>
         <div class="compose-editor-footer"><span>Plain text · ${draft.body.split(/\s+/).filter(Boolean).length} words</span><button type="button" class="text-button" data-action="copy-draft">${icon('download', 14)} Copy text</button></div>
-        <div class="compose-actions"><button class="button button-primary" type="submit">Save draft ${icon('check', 16)}</button><button class="button button-secondary" type="button" data-action="send-test">${icon('mail', 16)} Open test email</button></div>
-        <p class="no-send-note">Founderline does not send to founders. “Open test email” addresses a test to your own inbox using your email app.</p>
+        <div class="compose-actions"><button class="button button-primary" type="submit">Save draft ${icon('check', 16)}</button><button class="button button-secondary" type="button" data-action="send-test">${icon('mail', 16)} Open test email to me</button></div>
+        <p class="no-send-note">Test hand-off only. This opens your email app addressed to the test inbox above; Founderline cannot confirm whether you send it. Founder addresses are never used.</p>
       </form>
-      <aside class="compose-aside"><div class="evidence-card"><div class="eyebrow">WHY THIS IS PERSONAL</div><h3>One true reason to reach out</h3><p class="evidence-quote">“${esc(startup.emailSignal)}.”</p><a class="source-link" href="${esc(startup.sourceUrl)}" target="_blank" rel="noreferrer">${icon('external', 14)} ${esc(startup.sourceName)}</a><div class="evidence-divider"></div><div class="evidence-meta"><span class="person-avatar avatar-1">${esc((state.profile.name || 'A').slice(0, 1).toUpperCase())}</span><span><small>FROM YOUR PROFILE</small><strong>${state.profile.isDemo ? 'Example profile only' : esc(profileTerms().slice(0, 2).join(' · ') || state.profile.role || 'Your profile')}</strong></span></div>${overlaps.length ? `<div class="shared-fact">${icon('check', 14)} Shared interest: ${esc(overlaps[0])}</div>` : `<div class="shared-fact neutral">Add a related interest to create a match.</div>`}</div>
-        <div class="test-card"><div class="test-card-head"><div class="profile-test-icon">${icon('mail', 17)}</div><div><strong>Test to yourself</strong><p>We’ll open your default email app with a [TEST] subject.</p></div></div><label class="field"><span>Your email address</span><input id="test-email" type="email" value="${htmlAttr(safeTest)}" placeholder="you@example.com" /></label><small>Only the address entered here can be used by the test action.</small></div>
-        <div class="truth-card">${icon('check', 18)}<span><strong>Source-led, human-edited.</strong><small>The company detail above links to its public source. Change anything you would not say yourself.</small></span></div></aside>
+      <aside class="compose-aside"><div class="evidence-card"><div class="eyebrow">WHY THIS IS PERSONAL</div><h3>${match.score}% relevance signal</h3><p class="evidence-caption">Deterministic overlap score · not a hiring likelihood</p>${match.signals.length ? `<ul class="personalization-list">${personalizationRows}</ul>` : `<p class="shared-fact neutral">No direct profile overlap yet. Add specific interests, skills, project details, or education to improve the match.</p><ul class="personalization-list">${personalizationRows}</ul>`}<div class="evidence-divider"></div><h4 class="evidence-subhead">Check the published evidence</h4>${signalLinks}</div>
+        <div class="test-card"><div class="test-card-head"><div class="profile-test-icon">${icon('mail', 17)}</div><div><strong>Test to yourself</strong><p>Opens your email app with a [TEST] subject.</p></div></div><label class="field"><span>Saved test inbox</span><input id="test-email" type="email" value="${htmlAttr(safeTest)}" readonly aria-readonly="true" /></label>${safeTest ? '<small>The test action uses only this saved profile address.</small>' : '<small>Add your own email on Your profile before requesting a test hand-off.</small>'}<button type="button" class="text-button" data-page="profile">Update your test inbox ${icon('arrow', 14)}</button></div>
+        <div class="truth-card">${icon('check', 18)}<span><strong>Source-led, human-edited.</strong><small>Company and founder evidence is linked. No opening or personal relationship is assumed.</small></span></div></aside>
     </div>`;
 }
 
 function renderPipeline() {
   const sorted = [...state.pipeline].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-  const active = sorted.filter((contact) => contact.stage !== 'Paused').length;
+  const testHandoffs = sorted.filter((contact) => contact.testHandoffAt || contact.testOpenedAt).length;
+  const replied = sorted.filter((contact) => ['Replied', 'Meeting'].includes(contact.stage)).length;
   return `
-    ${pageTitle('YOUR RELATIONSHIP LOG', 'Make follow-through feel easy', 'Keep notes on the people you choose. Update a stage yourself after taking an action outside this prototype.', button(`${icon('download', 16)} Export outreach log`, 'export-data', 'secondary'))}
-    <div class="pipeline-notice">${icon('check', 17)} <span><strong>Manual by design.</strong> Founderline never sends a real founder email or reads your inbox. Update this log when you take an action yourself.</span></div>
-    <section class="pipeline-stats"><div><span>IN YOUR LOG</span><strong>${state.pipeline.length}</strong></div><div><span>ACTIVE</span><strong>${active}</strong></div><div><span>REPLIES</span><strong>${state.pipeline.filter((c) => ['Replied', 'Meeting'].includes(c.stage)).length}</strong></div><div><span>DRAFTS SAVED</span><strong>${Object.keys(state.drafts).length}</strong></div></section>
+    ${pageTitle('YOUR RELATIONSHIP LOG', 'Make follow-through feel easy', 'Update a stage yourself after an action outside Founderline. No delivery, reply, or meeting status is detected automatically.', button(`${icon('download', 16)} Export outreach log`, 'export-data', 'secondary'))}
+    <div class="pipeline-notice">${icon('check', 17)} <span><strong>Manual by design.</strong> Founderline never sends to a founder or reads your inbox. “Test sent” is a status you set yourself only after you send the test from your email app.</span></div>
+    <section class="pipeline-stats"><div><span>FOUNDERS SAVED</span><strong>${state.pipeline.length}</strong></div><div><span>DRAFTS CREATED</span><strong>${Object.keys(state.drafts).length}</strong></div><div><span>TEST HAND-OFFS OPENED</span><strong>${testHandoffs}</strong></div><div><span>REPLIES MARKED</span><strong>${replied}</strong></div></section>
     ${sorted.length ? `<section class="pipeline-table-wrap"><div class="pipeline-table-head"><strong>People</strong><span>Showing ${sorted.length} contact${sorted.length === 1 ? '' : 's'}</span></div><div class="pipeline-table"><div class="pipeline-row pipeline-header"><span>PERSON & COMPANY</span><span>STAGE</span><span>LAST UPDATED</span><span>NOTE</span><span></span></div>${sorted.map((contact, index) => pipelineRow(contact, index)).join('')}</div></section>` : `<section class="empty-state"><div class="empty-illustration"><span></span><span></span><span></span><i>${icon('inbox', 25)}</i></div><div class="eyebrow">A QUIET INBOX IS A GOOD START</div><h2>Your outreach log is empty.</h2><p>When someone feels like a genuinely good fit, add them here. Save a draft, make a careful note, and decide on your own timing.</p><button class="button button-primary" data-action="go-matches">Find a founder ${icon('arrow', 16)}</button></section>`}
     <div class="pipeline-footnote">${icon('clock', 15)} “Contacted” means you updated the stage after sending a message outside Founderline. A test email is labelled separately.</div>`;
 }
@@ -359,56 +406,83 @@ function renderPipeline() {
 function pipelineRow(contact, index) {
   const startup = findStartup(contact.candidateId);
   if (!startup) return '';
-  const founder = startup.founders.find((p) => p.name === contact.founderName) || startup.founders[0];
-  const draftKey = getDraftKey(startup.id, founder.name);
+  const founder = findFounder(startup.id, contact.founderId) || findFounder(startup.id, contact.founderName) || startup.founders[0];
+  const draftKey = getDraftKey(startup.id, founder.id);
   const date = new Date(contact.updatedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-  return `<div class="pipeline-row" data-contact-id="${esc(contact.id)}"><div class="pipeline-person"><span class="person-avatar avatar-${index % 5}">${esc(founder.firstName.slice(0, 1))}</span><span><strong>${esc(founder.name)}</strong><small>${esc(startup.company)} · ${esc(founder.role)}</small><small class="email-state">Email not sourced</small></span></div><div><select class="stage-select ${stageClass[contact.stage] || ''}" data-action="update-stage" data-id="${esc(contact.id)}" aria-label="Update stage for ${esc(founder.name)}">${stageOptions.map((stage) => `<option ${stage === contact.stage ? 'selected' : ''} value="${stage}">${stage}</option>`).join('')}</select></div><span class="pipeline-date">${date}</span><div><input class="note-input" data-action="update-note" data-id="${esc(contact.id)}" maxlength="220" value="${htmlAttr(contact.note || '')}" placeholder="Add a reminder or note" aria-label="Note for ${esc(founder.name)}" /></div><div class="pipeline-row-actions">${state.drafts[draftKey] ? `<button class="icon-button" data-action="compose" data-id="${startup.id}" data-founder="${esc(founder.name)}" aria-label="Edit draft">${icon('mail', 16)}</button>` : `<button class="icon-button" data-action="compose" data-id="${startup.id}" data-founder="${esc(founder.name)}" aria-label="Create draft">${icon('plus', 16)}</button>`}<button class="icon-button danger" data-action="remove-contact" data-id="${esc(contact.id)}" aria-label="Remove ${esc(founder.name)} from log">${icon('close', 16)}</button></div></div>`;
+  return `<div class="pipeline-row" data-contact-id="${esc(contact.id)}"><div class="pipeline-person"><span class="person-avatar avatar-${index % 5}">${esc(founder.firstName.slice(0, 1))}</span><span><strong>${esc(founder.name)}</strong><small>${esc(startup.company)} · ${esc(founder.role)}</small><small class="email-state">Email not sourced</small></span></div><div><select class="stage-select ${stageClass[contact.stage] || ''}" data-action="update-stage" data-id="${esc(contact.id)}" aria-label="Update stage for ${esc(founder.name)}">${stageOptions.map((stage) => `<option ${stage === contact.stage ? 'selected' : ''} value="${esc(stage)}">${esc(stage)}</option>`).join('')}</select></div><span class="pipeline-date">${date}${contact.testHandoffAt || contact.testOpenedAt ? '<small>Test hand-off requested · send unconfirmed</small>' : ''}</span><div><input class="note-input" data-action="update-note" data-id="${esc(contact.id)}" maxlength="1000" value="${htmlAttr(contact.note || '')}" placeholder="Add a reminder or note" aria-label="Note for ${esc(founder.name)}" /></div><div class="pipeline-row-actions">${state.drafts[draftKey] ? `<button class="icon-button" data-action="compose" data-id="${esc(startup.id)}" data-founder-id="${esc(founder.id)}" aria-label="Edit draft for ${esc(founder.name)}">${icon('mail', 16)}</button>` : `<button class="icon-button" data-action="compose" data-id="${esc(startup.id)}" data-founder-id="${esc(founder.id)}" aria-label="Create draft for ${esc(founder.name)}">${icon('plus', 16)}</button>`}<button class="icon-button danger" data-action="remove-contact" data-id="${esc(contact.id)}" aria-label="Remove ${esc(founder.name)} from log">${icon('close', 16)}</button></div></div>`;
 }
 
 function renderMethodology() {
   const sourced = startups.length;
-  const unsourcedEmailCount = startups.reduce((count, company) => count + company.founders.filter(() => company.email.status === 'Not sourced').length, 0);
+  const unsourcedEmailCount = startups.reduce((count, company) => count + company.founders.filter((founder) => founder.email?.status === 'Not sourced').length, 0);
   return `
     ${pageTitle('HOW THE PRODUCT THINKS', 'A small database, with its work shown', 'This is the working note behind Founderline: what the sample includes, how a match is made, and what would need to be true before sending at scale.', button(`${icon('external', 15)} Open full methodology`, 'open-methodology', 'secondary'))}
-    <div class="method-hero"><div class="method-number">08<span>source-linked<br />companies</span></div><div><div class="eyebrow">THE SAMPLE DATABASE · REVIEWED 06 DEC 2026</div><h2>Specific enough to trust.<br /><em>Small enough to inspect.</em></h2><p>${sourced} India-founded or India-built product companies, ${founderCount} publicly named founders, ${unsourcedEmailCount} founder email fields left blank because no address was verified for this sample.</p></div></div>
+    <div class="method-hero"><div class="method-number">${String(sourced).padStart(2, '0')}<span>source-linked<br />companies</span></div><div><div class="eyebrow">THE SAMPLE DATABASE · REVIEWED 06 DEC 2026</div><h2>Specific enough to trust.<br /><em>Small enough to inspect.</em></h2><p>${sourced} India-founded or India-built product companies, ${founderCount} publicly named founders, ${unsourcedEmailCount} founder email fields left blank because no address was verified for this sample.</p></div></div>
     <div class="method-grid">
       <section class="method-section"><span class="method-index">01</span><div><div class="eyebrow">APPROACH</div><h2>Help a person make a better first move.</h2><p>The brief describes a candidate-side product: understand a person's background, find relevant people, explain the connection, draft a note, and keep track of what happens. Founderline narrows that journey to founders at Indian product startups and makes evidence visible in each step.</p><p>The core UX borrows familiar outreach patterns—ranked people, an editable plain-text draft, explicit approval and a follow-up log—while using its own name, layout, copy, and visual system. Nothing is sent to a real founder from this prototype.</p></div></section>
-      <section class="method-section"><span class="method-index">02</span><div><div class="eyebrow">DATA SOURCING</div><h2>${sourced} companies selected for useful contrast.</h2><p>Each company has an official page or company-published document as its primary source. Every founder profile separately links to an official team, leadership, or biography page for the public background shown in the drawer. The set spans applied AI, commerce, developer tools, fintech, aerospace, SaaS, and clean mobility, without pretending to be a complete market map.</p><div class="source-chip-row">${startups.map((company) => `<a class="source-chip" href="${esc(company.sourceUrl)}" target="_blank" rel="noreferrer"><span>${esc(company.company)}</span>${icon('external', 12)}</a>`).join('')}</div><p class="method-small">Names, roles, backgrounds and product signals were reviewed against the linked sources on 6 December 2026. If a source publishes limited biography detail, the profile stays limited too. Contact emails are not present in the sample.</p></div></section>
+      <section class="method-section"><span class="method-index">02</span><div><div class="eyebrow">DATA SOURCING</div><h2>${sourced} companies selected for useful contrast.</h2><p>Each company has a primary source and, where it is different, a second link for its product focus. Every founder has a stable ID and an official company-owned background source. The set spans applied AI, commerce, developer tools, fintech, aerospace, SaaS, clean mobility and investing; it is not a complete market map.</p><div class="source-chip-row">${startups.map((company) => `<a class="source-chip" href="${esc(company.sourceUrl)}" target="_blank" rel="noreferrer"><span>${esc(company.company)}</span>${icon('external', 12)}</a>`).join('')}</div><p class="method-small">Names, roles, backgrounds and product signals were reviewed against the linked sources on 6 December 2026. The UI exposes the source beside the fact. Missing professional profile links remain blank; founder emails are individually marked “Not sourced.”</p></div></section>
       <section class="method-section"><span class="method-index">03</span><div><div class="eyebrow">EMAIL-FINDING METHOD</div><h2>Find once. Verify independently. Discard doubt.</h2><p>Start at the company's own contact page and domain. Use a reputable business-email finder only where its terms permit the intended one-to-one career outreach. Verify each result with an email verifier; do not treat an address pattern or a catch-all result as proof. Record source, check date, result and confidence. Re-check stale records immediately before use. Leave unknown, risky and unverified addresses out.</p><p>A current Hunter Data Platform example lists 1,000 search credits at $50 plus 1,000 verification credits at $11 on its 12-month plan example: <strong>$61 for the two 1,000-credit quotas</strong>. This is a planning estimate, not an all-in guarantee per 1,000 founders: returned results, billing terms, currency, taxes and the chosen provider affect the actual cost. The sample here spent $0 and includes no founder emails. <a href="https://help.hunter.io/en/articles/9920427-data-platform-plans-for-api-users" target="_blank" rel="noreferrer">See Hunter's pricing explanation ${icon('external', 12)}</a></p><div class="method-callout">The product has a hard boundary: draft and test-to-self flows only. It does not send messages to founders.</div></div></section>
-      <section class="method-section"><span class="method-index">04</span><div><div class="eyebrow">MATCHING & PERSONALISATION</div><h2>Show the ingredients behind every score.</h2><p>The match signal compares the candidate's own skills, interests and role keywords with public company focus tags. Exact or contained terms add 8 points each (up to five); a matching city adds 4; the starting score is 54. The label “signal” is deliberate: this is not a hiring probability, a quality judgement, or evidence that a company is hiring.</p><p>Email drafts use the candidate's saved profile, the selected founder name, and one company fact that links to its source. They do not invent a shared school, personal interest, job opening or relationship. A human reviews and edits every line. Sample profile details are visibly marked as fictional until replaced.</p></div></section>
+      <section class="method-section"><span class="method-index">04</span><div><div class="eyebrow">MATCHING & PERSONALISATION</div><h2>Show the ingredients behind every score.</h2><p>Founderline checks exact word-boundary overlap between candidate-entered interests, skills, project and experience terms, education, target role, and city against source-linked startup focus and the selected founder's public background or role. The default weights are: interests ${MATCH_WEIGHTS.interests}, skills ${MATCH_WEIGHTS.skills}, experience/projects ${MATCH_WEIGHTS.experienceAndProjects}, education ${MATCH_WEIGHTS.education}, target role ${MATCH_WEIGHTS.targetRole}, location ${MATCH_WEIGHTS.location} points. One or two matching terms fill a category's weight; no evidence means zero points. The result is deterministic and is not a hiring probability.</p><p>The draft uses the founder's sourced first name and role, a company fact linked to its source, and only a direct candidate signal when one exists. The side panel lists each personalization input and its evidence. No job opening, relationship, achievement, or commonality is inferred. A person reviews and edits before any mail-client hand-off.</p></div></section>
       <section class="method-section"><span class="method-index">05</span><div><div class="eyebrow">TOOLS & AI USED</div><h2>No API key, model call or hidden enrichment.</h2><p>Codex was used as the coding assistant. The shipped matching and drafting logic is deterministic JavaScript, so the results are inspectable and work without an API key. Official public pages were reviewed manually and stored as clickable source links. No bulk scraping, email discovery, AI API, purchased database, or real-person email was used to assemble the sample.</p></div></section>
-      <section class="method-section"><span class="method-index">06</span><div><div class="eyebrow">TECH STACK & ARCHITECTURE</div><h2>Small surface area; local by default.</h2><p>Node.js serves plain HTML, CSS, JavaScript and a JSON seed file. The browser ranks and drafts locally; profile, drafts and the outreach log are stored in this browser's local storage. There is no authentication, backend database, tracking pixel, external font, model API or mail-sending service. A test action opens the visitor's own email app with a [TEST] subject and the address they entered for themselves.</p><p>For a real multi-user service, I would add an authenticated API, PostgreSQL with tenant-scoped access, encrypted contact data, scoped mailbox OAuth only after consent, audit events, scheduled verification rechecks, and a durable deletion/export path.</p></div></section>
+      <section class="method-section"><span class="method-index">06</span><div><div class="eyebrow">TECH STACK & ARCHITECTURE</div><h2>Small surface area; local by default.</h2><p>Node.js serves plain HTML, CSS, modern JavaScript modules and a versioned JSON seed file. The browser ranks and drafts locally; profile, drafts and the outreach log use versioned local storage with guarded migration and recovery export. There is no authentication, backend database, tracking pixel, external font, model API or mail-sending service. The test action can only construct a mailto addressed to the entered self-test address, and it records the hand-off as unconfirmed.</p><p>For a real multi-user service, I would add an authenticated API, PostgreSQL with tenant-scoped access, encrypted contact data, scoped mailbox OAuth only after consent, audit events, scheduled verification rechecks, and a durable deletion/export path.</p></div></section>
       <section class="method-section"><span class="method-index">07</span><div><div class="eyebrow">COSTS</div><h2>$0 to run this sample on your machine.</h2><p>There are no package installs or paid runtime dependencies. Local use costs $0. A static prototype can be hosted on a free personal-project plan; for example, Vercel currently lists its Hobby plan at $0/month. At 1,000 attempted founder lookups, budget about $61 for the published Hunter search-plus-verification quota example above. Domain purchase, a sending mailbox and production storage are separate costs and are intentionally outside this prototype.</p><a href="https://vercel.com/pricing" target="_blank" rel="noreferrer">Vercel plan details ${icon('external', 12)}</a></div></section>
-      <section class="method-section"><span class="method-index">08</span><div><div class="eyebrow">LIMITATIONS & TRADE-OFFS</div><h2>Honest limits, visible in the interface.</h2><p>The eight-company sample is curated, not comprehensive; company pages can change; public-source recency does not establish current hiring or willingness to receive outreach; no email is verified; and local storage does not sync across devices. The match model is intentionally simple and cannot understand nuance or rank work quality. Email opening is a mail-client hand-off, not proof of delivery. The app is a prototype, not an email campaign sender.</p></div></section>
+      <section class="method-section"><span class="method-index">08</span><div><div class="eyebrow">LIMITATIONS & TRADE-OFFS</div><h2>Honest limits, visible in the interface.</h2><p>The eight-company sample is curated, not comprehensive; company pages can change; public-source recency does not establish current hiring or willingness to receive outreach; no founder email is verified; and local storage does not sync across devices. Exact lexical overlap cannot understand context or rank work quality. Opening a mailto link is only a hand-off request, not proof that the email app opened, sent, or delivered a message. Replies and follow-ups are never detected automatically.</p></div></section>
       <section class="method-section"><span class="method-index">09</span><div><div class="eyebrow">BEYOND THE PRODUCT</div><h2>Grow the evidence before growing the list.</h2><p>Next I would test whether founders are the right first contact for early-career candidates, and let a candidate choose between founders, engineering leads, and alumni. Then I would expand the source set through licensed datasets and company-submitted corrections, retain a source and last-checked date for every claim, and add opt-out/removal tools. Matching should learn from candidate feedback without inferring sensitive attributes. Drafts should be grounded in evidence and approval should stay with the sender.</p><p>To scale, I would separate the company-source graph, user profiles, people records and outreach events; add a job and role signal only when it has a source and timestamp; use queues for enrichment and email checks; and place rate limits, consent, bounce suppression and retention controls ahead of bulk-sending features. A small, fresh and explainable network is a better starting point than a large opaque contact dump.</p></div></section>
     </div>
-    <section class="data-table-section"><div class="section-heading"><div><div class="eyebrow">THE RESEARCH SAMPLE</div><h2>Every company, every source.</h2></div><span class="table-caption">Sources checked 06 Dec 2026</span></div><div class="source-table">${startups.map((startup) => { const founderSources = [...new Map(startup.founders.filter((person) => person.backgroundSourceUrl && person.backgroundSourceUrl !== startup.sourceUrl).map((person) => [person.backgroundSourceUrl, person.backgroundSourceName])).entries()]; return `<div class="source-table-row"><div><strong>${esc(startup.company)}</strong><small>${esc(startup.sector)}</small></div><div><strong>${startup.founders.length} public founder${startup.founders.length === 1 ? '' : 's'}</strong><small>${startup.founders.map((person) => esc(person.name)).join(', ')}</small></div><div class="source-links"><a href="${esc(startup.sourceUrl)}" target="_blank" rel="noreferrer">Company: ${esc(startup.sourceName)} ${icon('external', 13)}</a>${founderSources.map(([url, name]) => `<a href="${esc(url)}" target="_blank" rel="noreferrer">Founders: ${esc(name)} ${icon('external', 13)}</a>`).join('')}</div><span class="unknown-pill">Emails not sourced</span></div>`; }).join('')}</div></section>
+    <section class="data-table-section"><div class="section-heading"><div><div class="eyebrow">THE RESEARCH SAMPLE</div><h2>Every company, every source.</h2></div><span class="table-caption">Sources checked 06 Dec 2026</span></div><div class="source-table">${startups.map((startup) => { const sources = [...new Map(startup.founders.map((person) => [person.backgroundSourceUrl, person.backgroundSourceName]).filter(([url]) => url)).entries()]; return `<div class="source-table-row"><div><strong>${esc(startup.company)}</strong><small>${esc(startup.sector)} · ${esc(startup.city)}</small></div><div><strong>${startup.founders.length} public founder${startup.founders.length === 1 ? '' : 's'}</strong><small>${startup.founders.map((person) => esc(person.name)).join(', ')}</small></div><div class="source-links"><a href="${esc(startup.sourceUrl)}" target="_blank" rel="noreferrer">Company / founders: ${esc(startup.sourceName)} ${icon('external', 13)}</a>${startup.focusSourceUrl ? `<a href="${esc(startup.focusSourceUrl)}" target="_blank" rel="noreferrer">Product focus: ${esc(startup.focusSourceName)} ${icon('external', 13)}</a>` : ''}${sources.map(([url, name]) => `<a href="${esc(url)}" target="_blank" rel="noreferrer">Founder background: ${esc(name)} ${icon('external', 13)}</a>`).join('')}</div><span class="unknown-pill">Emails not sourced</span></div>`; }).join('')}</div></section>
     <div class="bottom-callout">${icon('check', 17)}<div><strong>Built for review, not automation for automation's sake.</strong><p>Open the matching and sourcing notes as a separate editable document from the project root.</p></div><button class="text-button" data-action="open-methodology">Open full note ${icon('arrow', 15)}</button></div>`;
 }
 
 function renderDrawer() {
   const startup = findStartup(state.selected?.candidateId);
   if (!startup || state.selected?.type !== 'details') return '';
-  const founder = startup.founders.find((person) => person.name === state.selected?.founderName) || startup.founders[0];
-  const overlap = overlapsFor(startup);
-  return `<div class="drawer-backdrop" data-action="close-drawer"><aside class="detail-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" data-drawer-inner><div class="drawer-top"><span class="eyebrow">FOUNDER PROFILE · PUBLIC SOURCES</span><button class="icon-button" data-action="close-drawer" aria-label="Close profile">${icon('close')}</button></div><div class="drawer-company-mark">${esc(startup.company.slice(0, 1))}</div><h2 id="drawer-title">${esc(founder.name)}</h2><p class="drawer-role">${esc(founder.role)} at ${esc(startup.company)}</p><div class="drawer-tags"><span>${esc(startup.sector)}</span><span>${esc(startup.city)}, India</span></div><div class="drawer-rule"></div><section class="drawer-section"><div class="eyebrow">FOUNDER BACKGROUND</div><p>${esc(founder.background || 'No additional founder background is published in the sources reviewed.')}</p>${founder.backgroundSourceUrl ? `<a class="source-link" href="${esc(founder.backgroundSourceUrl)}" target="_blank" rel="noreferrer">Read ${esc(founder.backgroundSourceName || 'founder source')} ${icon('external', 14)}</a>` : ''}</section><section class="drawer-section"><div class="eyebrow">WHY THIS COMPANY</div><p>${esc(startup.focus)}</p><div class="drawer-evidence">${icon('check', 16)} <span>${esc(startup.sourceNote)}</span></div><a class="source-link" href="${esc(startup.sourceUrl)}" target="_blank" rel="noreferrer">Read ${esc(startup.sourceName)} ${icon('external', 14)}</a></section><section class="drawer-section"><div class="eyebrow">YOUR CONNECTION</div><div class="score-spot"><strong>${scoreFor(startup)}<small>%</small></strong><span><b>Interest signal</b><small>This is not a hiring likelihood.</small></span></div>${overlap.length ? `<p>You named <strong>${overlap.slice(0, 3).map(esc).join(', ')}</strong> in your profile.</p>` : `<p>There is no exact overlap in your profile yet. You can still explore the company's public work.</p>`}</section><section class="drawer-section"><div class="eyebrow">CONTACT DETAILS</div><div class="detail-email-row"><span>Email</span><strong>Not sourced</strong></div><p>No address is invented or included in the sample. Find it only from an appropriate public business source and verify it before use.</p></section><div class="drawer-actions"><button class="button button-primary" data-action="compose" data-id="${startup.id}" data-founder="${esc(founder.name)}">${icon('mail', 16)} Draft a note</button><button class="button button-secondary" data-action="add-contact" data-id="${startup.id}" data-founder="${esc(founder.name)}" ${contactExists(startup.id, founder.name) ? 'disabled' : ''}>${icon('plus', 16)} ${contactExists(startup.id, founder.name) ? 'In your log' : 'Add to log'}</button></div></aside></div>`;
+  const founder = findFounder(startup.id, state.selected?.founderId) || startup.founders[0];
+  const match = matchFor(startup, founder);
+  const matchRows = match.signals.length
+    ? match.signals.map((signal) => `<li><b>${esc(signal.label)}</b><span>${esc(signal.matches.join(', '))}</span><small>${signal.points}/${signal.weight} points · ${esc(signal.sourceLabel)}</small></li>`).join('')
+    : '<li><b>No direct overlap</b><span>There are not enough matching profile facts and sourced text for a relevance score.</span><small>Update your profile to improve the explanation.</small></li>';
+  const focusSource = startup.focusSourceUrl
+    ? `<a class="source-link" href="${esc(startup.focusSourceUrl)}" target="_blank" rel="noreferrer">Read ${esc(startup.focusSourceName || 'company focus source')} ${icon('external', 14)}</a>`
+    : '';
+  const founderSource = founder.backgroundSourceUrl
+    ? `<a class="source-link" href="${esc(founder.backgroundSourceUrl)}" target="_blank" rel="noreferrer">Read ${esc(founder.backgroundSourceName || 'founder background source')} ${icon('external', 14)}</a>`
+    : '<span class="unknown-pill">Background source unavailable</span>';
+  const profileSource = founder.professionalProfileUrl
+    ? `<a class="source-link" href="${esc(founder.professionalProfileUrl)}" target="_blank" rel="noreferrer">Open public LinkedIn profile ${icon('external', 14)}</a>`
+    : '<p>No professional profile link was independently verified for this record.</p>';
+  const tracked = contactExists(startup.id, founder.id);
+  return `<div class="drawer-backdrop" data-action="close-drawer"><aside class="detail-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" data-drawer-inner><div class="drawer-top"><span class="eyebrow">FOUNDER PROFILE · PUBLIC SOURCES</span><button class="icon-button" data-action="close-drawer" aria-label="Close profile">${icon('close')}</button></div><div class="drawer-company-mark">${esc(startup.company.slice(0, 1))}</div><h2 id="drawer-title">${esc(founder.name)}</h2><p class="drawer-role">${esc(founder.role)} at ${esc(startup.company)}</p><div class="drawer-tags"><span>${esc(startup.sector)}</span><span>${esc(startup.city)}, India</span></div><div class="drawer-rule"></div><section class="drawer-section"><div class="eyebrow">PUBLIC BACKGROUND</div><p>${esc(founder.background || 'No additional founder background is published in the sources reviewed.')}</p>${founderSource}</section><section class="drawer-section"><div class="eyebrow">PROFESSIONAL PROFILE</div>${profileSource}</section><section class="drawer-section"><div class="eyebrow">COMPANY & PRODUCT</div><p>${esc(startup.focus)}</p><div class="drawer-evidence">${icon('check', 16)} <span>${esc(startup.sourceNote)}</span></div><a class="source-link" href="${esc(startup.sourceUrl)}" target="_blank" rel="noreferrer">Read ${esc(startup.sourceName)} ${icon('external', 14)}</a>${focusSource}<a class="source-link" href="${esc(startup.site)}" target="_blank" rel="noreferrer">Visit ${esc(startup.company)} website ${icon('external', 14)}</a></section><section class="drawer-section"><div class="eyebrow">WHY THIS MATCHES</div><div class="score-spot"><strong>${match.score}<small>%</small></strong><span><b>Relevance signal</b><small>Not a probability of hiring.</small></span></div><ul class="match-signal-list">${matchRows}</ul><p>Scores use exact word overlaps and the weights described in Methodology.</p></section><section class="drawer-section"><div class="eyebrow">CONTACT DETAILS</div><div class="detail-email-row"><span>Email</span><strong>${esc(founder.email?.status || 'Not sourced')}</strong></div><p>No address is included or inferred. Find a business address only from an appropriate public source and verify it before use.</p></section><div class="drawer-actions"><button class="button button-primary" data-action="compose" data-id="${esc(startup.id)}" data-founder-id="${esc(founder.id)}">${icon('mail', 16)} Draft a note</button><button class="button button-secondary" data-action="add-contact" data-id="${esc(startup.id)}" data-founder-id="${esc(founder.id)}" ${tracked ? 'disabled' : ''}>${icon('plus', 16)} ${tracked ? 'In your log' : 'Add to log'}</button></div></aside></div>`;
 }
 
 function render() {
+  if (dataError) {
+    root.innerHTML = `<main class="data-error"><div class="eyebrow">FOUNDERLINE COULD NOT START</div><h1>Startup data needs attention.</h1><p>${esc(dataError)}</p><button class="button button-primary" type="button" data-action="reload-app">Reload data</button></main>`;
+    return;
+  }
   root.innerHTML = appShell();
   const overlay = document.querySelector('#overlay-root');
   overlay.innerHTML = renderDrawer();
   if (state.page === 'matches') applyMatchFilters();
   if (state.page === 'compose') updateWordCount();
+  if (state.selected?.type === 'details') overlay.querySelector('button[data-action="close-drawer"]')?.focus();
+  if (returnFocusAfterDrawerClose) {
+    const returnButton = [...document.querySelectorAll('[data-action="details"]')]
+      .find((element) => element.dataset.id === drawerReturnTarget?.candidateId && element.dataset.founderId === drawerReturnTarget?.founderId);
+    (returnButton || document.querySelector('[data-action="details"]'))?.focus();
+    returnFocusAfterDrawerClose = false;
+  }
 }
 
 function applyMatchFilters() {
-  const search = normalize(document.querySelector('#match-search')?.value || '');
-  document.querySelectorAll('[data-match-card]').forEach((card) => {
+  const search = normalizeText(document.querySelector('#match-search')?.value || '');
+  const cards = [...document.querySelectorAll('[data-match-card]')];
+  cards.forEach((card) => {
     const sectorMatch = state.matchFilter === 'All' || card.dataset.sector === state.matchFilter;
     const textMatch = !search || card.dataset.search.includes(search);
     card.hidden = !(sectorMatch && textMatch);
   });
+  const empty = document.querySelector('#matches-empty');
+  if (empty) empty.hidden = cards.some((card) => !card.hidden);
 }
 
 function updateWordCount() {
@@ -417,44 +491,59 @@ function updateWordCount() {
   if (body && counter) counter.textContent = `Plain text · ${body.value.trim().split(/\s+/).filter(Boolean).length} words`;
 }
 
-function upsertContact(startupId, founderName, stage = 'Saved') {
-  let contact = getContact(startupId, founderName);
+function upsertContact(startupId, founderId, stage = 'Saved') {
+  const founder = findFounder(startupId, founderId);
+  if (!founder) return null;
+  let contact = getContact(startupId, founder.id);
   const now = new Date().toISOString();
   if (!contact) {
-    contact = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, candidateId: startupId, founderName, stage, createdAt: now, updatedAt: now, note: '' };
+    contact = { id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, candidateId: startupId, founderId: founder.id, founderName: founder.name, stage, createdAt: now, updatedAt: now, note: '' };
     state.pipeline.unshift(contact);
   } else {
-    contact.stage = stage;
+    if (stage) contact.stage = stage;
     contact.updatedAt = now;
   }
   persist();
   return contact;
 }
 
-function openCompose(startupId, founderName) {
-  state.selected = { type: 'compose', candidateId: startupId, founderName };
+function openCompose(startupId, founderId) {
+  const startup = findStartup(startupId);
+  const founder = findFounder(startupId, founderId) || startup?.founders[0];
+  if (!startup || !founder) return;
+  state.selected = { type: 'compose', candidateId: startupId, founderId: founder.id };
   state.page = 'compose';
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function exportData() {
-  const backup = { product: 'Founderline', exportedAt: new Date().toISOString(), profile: state.profile, pipeline: state.pipeline, drafts: state.drafts };
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = 'founderline-workspace-export.json';
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-  notify('Your private workspace export is ready.');
-}
-
-function safeMailto(recipient, subject, body) {
-  const params = new URLSearchParams({ subject, body });
-  return `mailto:${encodeURIComponent(recipient)}?${params.toString()}`;
+  let recoveryRaw = storageStatus.recoveryRaw;
+  if (!recoveryRaw && storageStatus.recoveryBackupKey && storage) {
+    try { recoveryRaw = storage.getItem(storageStatus.recoveryBackupKey) || ''; } catch { /* The current workspace can still be exported. */ }
+  }
+  const backup = buildWorkspaceExport({
+    profile: state.profile,
+    pipeline: state.pipeline,
+    drafts: state.drafts,
+    startups,
+    recoveryRecords: state.recoveryRecords || [],
+    recoveryRaw
+  });
+  try {
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `founderline-workspace-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notify('Workspace export downloaded. It includes your profile, drafts, outreach log, source records, and any recovery data.');
+  } catch {
+    notify('The export could not be created here. Try a different browser or free some device storage.');
+  }
 }
 
 root.addEventListener('click', (event) => {
@@ -471,32 +560,49 @@ root.addEventListener('click', (event) => {
 
   const actionButton = event.target.closest('[data-action]');
   if (!actionButton) return;
-  const { action, id, founder, filter } = actionButton.dataset;
+  const { action, id, founder, founderId, filter } = actionButton.dataset;
   if (action === 'go-matches') { state.page = 'matches'; state.selected = null; persist(); render(); }
   if (action === 'go-profile') { state.page = 'profile'; state.selected = null; persist(); render(); }
   if (action === 'filter') { state.matchFilter = filter; render(); }
-  if (action === 'details') { state.selected = { type: 'details', candidateId: id, founderName: founder || findStartup(id)?.founders[0]?.name }; render(); }
+  if (action === 'details') {
+    const targetFounderId = founderId || findStartup(id)?.founders[0]?.id;
+    drawerReturnTarget = { candidateId: id, founderId: targetFounderId };
+    state.selected = { type: 'details', candidateId: id, founderId: targetFounderId };
+    render();
+    return;
+  }
   if (action === 'close-drawer') {
-    if (event.target.closest('[data-drawer-inner]')) return;
-    state.selected = null; render();
+    const backdrop = document.querySelector('.drawer-backdrop');
+    const closeButton = actionButton.matches('button[data-action="close-drawer"]');
+    if (closeButton || (actionButton === backdrop && event.target === backdrop)) {
+      state.selected = null;
+      returnFocusAfterDrawerClose = true;
+      render();
+    }
+    return;
   }
+  if (action === 'reload-app') { window.location.reload(); return; }
   if (action === 'add-contact') {
-    const exists = contactExists(id, founder);
-    if (exists) { notify('That person is already in your outreach log.'); return; }
-    upsertContact(id, founder, 'Saved');
-    notify(`${founder} added to your outreach log.`);
+    const person = findFounder(id, founderId);
+    if (!person) { notify('That founder is no longer in the source list.'); return; }
+    if (contactExists(id, person.id)) { notify('That person is already in your outreach log.'); return; }
+    upsertContact(id, person.id, 'Saved');
+    notify(`${person.name} added to your outreach log.`);
   }
-  if (action === 'compose') openCompose(id, founder);
+  if (action === 'compose') openCompose(id, founderId);
   if (action === 'back-matches') { state.page = 'matches'; state.selected = null; persist(); render(); }
   if (action === 'export-data') exportData();
   if (action === 'open-methodology') window.open('/METHODOLOGY.md', '_blank', 'noopener,noreferrer');
   if (action === 'reset-profile') {
+    if (!window.confirm('Replace your saved profile with the sample profile? Your outreach log and saved drafts will remain.')) return;
     state.profile = { ...initialProfile };
     persist();
     render();
     notify('The example profile is restored.');
   }
   if (action === 'remove-contact') {
+    const contact = state.pipeline.find((record) => record.id === id);
+    if (!window.confirm(`Remove ${contact?.founderName || 'this founder'} from your outreach log? Saved drafts will remain.`)) return;
     state.pipeline = state.pipeline.filter((contact) => contact.id !== id);
     persist(); render(); notify('Removed from your outreach log.');
   }
@@ -512,23 +618,55 @@ root.addEventListener('click', (event) => {
       .catch(() => notify('Clipboard access was not available.'));
   }
   if (action === 'send-test') {
-    const email = document.querySelector('#test-email')?.value.trim() || '';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { notify('Enter a valid address for your own test inbox.'); document.querySelector('#test-email')?.focus(); return; }
+    const email = String(state.profile.testEmail || '').trim();
+    if (!isValidEmailAddress(email)) { notify('Add a valid address you control on Your profile before requesting a test hand-off.'); return; }
+    if (!window.confirm(`Open a [TEST] email addressed only to ${email}? Continue only if you control this inbox. Founderline cannot confirm sending.`)) return;
     const form = document.querySelector('#draft-form');
     const startup = findStartup(state.selected?.candidateId);
-    const profile = state.profile;
     if (!startup || !form) return;
-    const founderName = state.selected.founderName || startup.founders[0].name;
-    const key = getDraftKey(startup.id, founderName);
-    const subject = `[TEST] ${form.elements.subject.value}`;
-    const body = `${form.elements.body.value}\n\n— This is a test copy opened from Founderline. It was addressed to your own inbox.`;
-    state.profile = { ...profile, testEmail: email };
-    upsertContact(startup.id, founderName, 'Test opened');
+    const person = findFounder(startup.id, state.selected?.founderId) || startup.founders[0];
+    const subjectText = String(form.elements.subject.value || '').trim();
+    const messageText = String(form.elements.body.value || '').trim();
+    if (!subjectText || !messageText) { notify('Add a subject and message before opening a test email.'); return; }
+    const key = getDraftKey(startup.id, person.id);
+    const subject = `[TEST] ${subjectText}`;
+    const body = `${messageText}\n\n— Test copy created in Founderline. Sending and delivery are unconfirmed.`;
+    const now = new Date().toISOString();
+    state.profile = { ...state.profile, testEmail: email };
+    state.drafts[key] = { subject: subjectText, body: messageText, updatedAt: now, sourceUrl: startup.sourceUrl };
+    const contact = getContact(startup.id, person.id);
+    upsertContact(startup.id, person.id, contact?.stage || 'Ready for review');
+    const savedContact = getContact(startup.id, person.id);
+    if (savedContact) {
+      savedContact.testHandoffAt = now;
+      savedContact.note = [savedContact.note, `Test hand-off requested ${now.slice(0, 10)}; sending and delivery are unconfirmed.`].filter(Boolean).join('\n').slice(0, 1000);
+    }
     persist();
-    window.location.href = safeMailto(email, subject, body);
-    notify('Your email app is opening with a test addressed to you.');
-    void key;
+    notify('Test hand-off requested to your entered address. Your email app controls whether it opens or sends.');
+    try { window.location.href = createSelfTestMailto(email, subject, body); }
+    catch { notify('The test address could not be handed to your email app. Check the address and try again.'); }
   }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (state.selected?.type !== 'details') return;
+  const dialog = document.querySelector('[data-drawer-inner]');
+  if (!dialog) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    state.selected = null;
+    returnFocusAfterDrawerClose = true;
+    render();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const focusable = [...dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter((element) => !element.hidden);
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
 
 root.addEventListener('input', (event) => {
@@ -538,11 +676,20 @@ root.addEventListener('input', (event) => {
     const contact = state.pipeline.find((item) => item.id === event.target.dataset.id);
     if (contact) contact.note = event.target.value;
     window.clearTimeout(root.noteTimeout);
-    root.noteTimeout = window.setTimeout(persist, 250);
+    root.noteTimeout = window.setTimeout(() => { if (!persist()) notify('The note is on this page but could not be saved. Export the workspace before refreshing.'); }, 350);
   }
 });
 
 root.addEventListener('change', (event) => {
+  if (event.target.matches('.note-input')) {
+    const contact = state.pipeline.find((item) => item.id === event.target.dataset.id);
+    if (contact) {
+      window.clearTimeout(root.noteTimeout);
+      contact.note = event.target.value.slice(0, 1000);
+      contact.updatedAt = new Date().toISOString();
+      if (!persist()) notify('The note is on this page but could not be saved. Export the workspace before refreshing.');
+    }
+  }
   if (event.target.matches('[data-action="update-stage"]')) {
     const contact = state.pipeline.find((item) => item.id === event.target.dataset.id);
     if (contact) {
@@ -580,15 +727,16 @@ root.addEventListener('submit', (event) => {
     event.preventDefault();
     const startup = findStartup(state.selected?.candidateId);
     if (!startup) return;
-    const founderName = state.selected.founderName || startup.founders[0].name;
+    const founder = findFounder(startup.id, state.selected?.founderId) || startup.founders[0];
     const form = new FormData(event.target);
-    const key = getDraftKey(startup.id, founderName);
+    const key = getDraftKey(startup.id, founder.id);
     state.drafts[key] = { subject: String(form.get('subject') || '').trim(), body: String(form.get('body') || '').trim(), updatedAt: new Date().toISOString(), sourceUrl: startup.sourceUrl };
-    upsertContact(startup.id, founderName, 'Draft ready');
+    upsertContact(startup.id, founder.id, 'Draft');
     persist();
     render();
-    notify('Draft saved. It has not been sent.');
+    notify('Draft saved. It has not been sent; set Ready for review when you are satisfied with it.');
   }
 });
 
 render();
+if (loadedWorkspace.needsMigration && !dataError) persist();

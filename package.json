@@ -6,6 +6,7 @@
   "description": "A local-first, evidence-led founder outreach workspace for Indian product startups.",
   "scripts": {
     "start": "node server.mjs",
-    "dev": "node --watch server.mjs"
+    "dev": "node --watch server.mjs",
+    "test": "node --test"
   }
 }

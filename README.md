@@ -1,55 +1,90 @@
 # Founderline
 
-Founderline is a local-first founder outreach workspace for early-career builders exploring Indian product startups. It helps you make a short list from an inspectable sample, see why a company may fit, write and edit a grounded first note, and keep a manual follow-up log.
+Founderline is a local-first, evidence-led workspace for early-career builders who want to start thoughtful career conversations with founders at Indian product startups. It turns a candidate profile into transparent founder matches, editable source-grounded email drafts, a self-test mail hand-off, and a manual outreach log.
 
-## Start the project
+## Features
 
-Requirements: Node.js 20 or newer. There are no package installs.
+- A candidate profile for education, skills, interests, project work, experience, role goals, and location. Incomplete profiles are supported.
+- A curated, source-linked directory of 8 companies and 16 founders. Emails are blank and marked Not sourced. Public LinkedIn links appear only when a direct profile was independently identified.
+- Deterministic 0–100 relevance signals based on visible overlap with public startup and founder information. Each score explains its signals and weights; it is not a hiring probability.
+- Editable plain-text email drafts that use the selected founder, company, source, and candidate-entered facts. The user reviews all text before any hand-off.
+- A test-only mail-client hand-off addressed to the saved test inbox on the user's profile. Founder email addresses are never used.
+- A manually maintained outreach log with notes and statuses: Saved, Draft, Ready for review, Test sent, Contacted, Replied, Follow-up required, Closed, Meeting, and Paused.
+- Versioned browser storage, migration from the earlier workspace, recovery exports for corrupt or unmatched records, duplicate prevention, and JSON workspace export.
+- Responsive layouts for desktop, tablet, and mobile.
 
-```powershell
-npm start
-```
+## Tech stack
 
-Open [http://127.0.0.1:4173](http://127.0.0.1:4173). Stop the server with `Ctrl+C`.
+- Node.js 20 or newer, using only Node core modules for local serving.
+- Semantic HTML, CSS, and vanilla JavaScript ES modules.
+- JSON source data and browser localStorage for a single-user, device-local workspace.
+- Node's built-in test runner. There are no npm dependencies, paid APIs, AI model calls, secrets, or database services.
 
-To run in watch mode while editing:
+## Prerequisites
 
-```powershell
-npm run dev
-```
+Install Node.js 20 or newer and npm. No account, API key, database, or package installation is needed.
 
-## Complete product flow
+## Installation and setup
 
-1. Replace the clearly labelled sample profile on **Your profile**.
-2. Browse and filter the **Founder index**. Open a person to read the evidence and the match explanation.
-3. Add someone to **Outreach log**, then make and edit a draft.
-4. Save the draft locally. If you want to preview it in an inbox, enter your own address and choose **Open test email**; this opens your email application with a `[TEST]` subject.
-5. Update the outreach stage and notes yourself after an action you take outside this prototype.
-6. Export a JSON backup from **Your profile** or **Outreach log**.
+Clone the repository and enter its directory:
 
-## Data quality and sending boundary
+    git clone https://github.com/90053Ayush2007/Founderline.git
+    cd Founderline
 
-The included sample has eight Indian-founded or India-built product companies and 16 founders named on company-owned pages or company-published materials. Each founder profile links to public background evidence, and every company has a separate primary source link and review date in [data/startups.json](data/startups.json). The research sample is deliberately small enough to inspect.
+Start the local server:
 
-No founder email address is included or guessed. An address is not considered valid because it matches a naming pattern. Founderline has no real-recipient sending function, inbox reader, tracking pixel, API key, third-party model call, or background campaign. The test flow is a mail-app hand-off addressed to the test inbox entered by the user.
+    npm start
 
-Profile, drafts, and the outreach log are saved in this browser's local storage. They are not uploaded and do not sync to other devices. Use the JSON export to make your own backup before clearing browser data.
+Open http://127.0.0.1:4173. The server binds to loopback only. Stop it with Ctrl+C.
+
+For auto-restart while editing, run npm run dev.
+
+## Sample workflow
+
+1. Open Your profile and replace the clearly labeled example profile. Enter a test inbox you control if you want to use the test hand-off.
+2. Open Find founders. Search or filter the directory, compare relevance signals, and open a founder to inspect the source links and evidence.
+3. Add a person to the Outreach log. Choose Draft a note, then review every line and edit the subject and body.
+4. Save the draft. To preview it in your own email app, choose Open test email to me and confirm the exact recipient is your own inbox. Founderline prefixes the subject with [TEST] and records only that a hand-off was requested; it cannot confirm opening, sending, or delivery.
+5. Update the outreach status and notes yourself after an action outside Founderline. The app never detects a reply or sends follow-ups.
+6. Export a JSON workspace backup from Your profile or Outreach log.
+
+## Testing
+
+Run the dependency-free automated suite:
+
+    npm test
+
+The tests cover matching, incomplete profiles, draft grounding, the self-test recipient boundary, dataset validation, JSON export, storage failures, migration, deduplication, and recovery data.
+
+## Data and privacy
+
+Company and founder facts in data/startups.json link to company-owned sources or company-published filings. The sample was reviewed on December 6, 2026. The list is intentionally small enough to inspect and is not a complete startup directory.
+
+Profile, draft, and outreach data stay in this browser's localStorage. They are not uploaded or synced. Export a backup before clearing browser data. The app does not include or infer founder email addresses, send to real founders, read an inbox, add tracking pixels, or call an external service.
+
+## Known limitations
+
+- The curated dataset has 8 companies and 16 founders; source pages and roles can change.
+- A public founder profile does not establish current hiring, availability, or willingness to receive outreach.
+- No founder email discovery, email verification, real sending, delivery tracking, or reply detection is implemented.
+- Matching uses exact word-boundary overlap and cannot understand semantic similarity or evaluate candidate quality.
+- localStorage is device-local and is not an encrypted, account-backed database. Users must manage their own backups.
+- Opening a test mailto link is a request to the user's email app. The app cannot tell whether it opened or sent.
 
 ## Project files
 
-- `index.html` — app shell and browser metadata
-- `src/app.js` — profile, matching, draft, test, and outreach-log logic
-- `src/styles.css` — responsive interface and components
-- `data/startups.json` — source-linked sample database; emails remain unknown
-- `METHODOLOGY.md` — the separate assignment methodology write-up
-- `server.mjs` — dependency-free, loopback-only local development server
+- index.html — browser shell and metadata.
+- src/app.js and the src/*.mjs modules — UI, matching, drafts, mail safety, storage, validation, and export.
+- src/styles.css — responsive styling and interaction states.
+- data/startups.json — curated, source-linked startup and founder records.
+- tests/ — automated Node test suite.
+- server.mjs — dependency-free local HTTP server.
+- METHODOLOGY.md — the assignment methodology and sourcing note.
 
-## Research note
+## Reference products
 
-The product flow is informed by the public [Mapped product page](https://mpped.com/) and [Mapped FAQ](https://mpped.com/faq): profile context, ranked people, transparent personalization, user review, and follow-through. The campaign setup and analytics structure were also reviewed in [Smartlead's campaign setup guide](https://helpcenter.smartlead.ai/en/articles/34-creating-a-cold-email-campaign) and [analytics FAQ](https://www.smartlead.ai/faq/analytics-and-reporting). Founderline uses its own workflow and visual design, adapted to a candidate's one-to-one career outreach. It does not reproduce their sending or tracking features.
+The product flow was informed by the public [Mapped product page](https://mpped.com/) and [Mapped FAQ](https://mpped.com/faq), plus Smartlead's public [campaign setup guide](https://helpcenter.smartlead.ai/en/articles/34-creating-a-cold-email-campaign) and [analytics FAQ](https://www.smartlead.ai/faq/analytics-and-reporting). Founderline uses its own workflow and visual design for candidate-led, one-to-one career outreach. It does not reproduce their bulk sending or tracking behavior.
 
-## Host or submit
+## Submission note
 
-The project is a static browser app; Node is only needed to serve it locally. It can be deployed as a static site with the repository root as the output directory and no build command on a static hosting provider that supports static files. No secrets or environment configuration are required. `server.mjs` is for local use, not the production hosting adapter.
-
-The editable methodology note is [METHODOLOGY.md](METHODOLOGY.md). To meet the assignment's Google Docs requirement, import or paste this note into a separate Google Doc and set link access to **Anyone with the link** before submitting.
+The assignment asks for a separate Google Doc copy of METHODOLOGY.md with access set to Anyone with the link — Viewer. Create and share that document manually before submitting; this repository contains the editable source note.
