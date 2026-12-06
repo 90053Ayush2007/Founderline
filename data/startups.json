@@ -1,0 +1,154 @@
+[
+  {
+    "id": "sarvam-ai",
+    "company": "Sarvam AI",
+    "sector": "Applied AI",
+    "city": "Bengaluru",
+    "site": "https://www.sarvam.ai/",
+    "founders": [
+      { "name": "Vivek Raghavan", "firstName": "Vivek", "role": "Co-founder", "background": "Sarvam's profile says he brings experience building India's digital public infrastructure.", "backgroundSourceName": "Sarvam AI, About us", "backgroundSourceUrl": "https://www.sarvam.ai/about-us" },
+      { "name": "Pratyush Kumar", "firstName": "Pratyush", "role": "Co-founder", "background": "Sarvam's profile says he has led India's open-source AI efforts across Indian languages.", "backgroundSourceName": "Sarvam AI, About us", "backgroundSourceUrl": "https://www.sarvam.ai/about-us" }
+    ],
+    "focus": "Full-stack AI built for Indian languages and everyday uses across products, enterprises, and developers.",
+    "emailSignal": "AI for Indian languages and everyday uses",
+    "matchTags": ["applied ai", "ai", "machine learning", "indian languages", "developer tools"],
+    "sourceName": "Sarvam AI, About us",
+    "sourceUrl": "https://www.sarvam.ai/about-us",
+    "sourceNote": "Names both co-founders and describes the India-focused AI platform and its intended uses.",
+    "sourceChecked": "2026-12-06",
+    "email": { "value": null, "status": "Not sourced" }
+  },
+  {
+    "id": "meesho",
+    "company": "Meesho",
+    "sector": "Marketplace & commerce",
+    "city": "Bengaluru",
+    "site": "https://www.meesho.io/",
+    "founders": [
+      { "name": "Vidit Aatrey", "firstName": "Vidit", "role": "Co-founder & CEO", "background": "An IIT Delhi electrical-engineering graduate, he previously worked at ITC and InMobi before co-founding Meesho.", "backgroundSourceName": "Meesho Life, Leadership", "backgroundSourceUrl": "https://www.meesho.io/life" },
+      { "name": "Sanjeev Barnwal", "firstName": "Sanjeev", "role": "Co-founder & CTO", "background": "A 2012 IIT Delhi alumnus, he previously worked with Sony's DSLR development team in Japan.", "backgroundSourceName": "Meesho Life, Leadership", "backgroundSourceUrl": "https://www.meesho.io/life" }
+    ],
+    "focus": "A marketplace and seller ecosystem built to help small businesses sell online across India.",
+    "emailSignal": "online commerce and tools for small businesses",
+    "matchTags": ["marketplaces", "commerce", "small business", "logistics", "payments", "scale systems"],
+    "sourceName": "Meesho, Software Development Internship brief",
+    "sourceUrl": "https://www.meesho.io/img/careers/Intern-%20Software%20Development.pdf",
+    "sourceNote": "Meesho's own internship brief names both founders and describes the seller, logistics, payment, and support ecosystem.",
+    "sourceChecked": "2026-12-06",
+    "email": { "value": null, "status": "Not sourced" }
+  },
+  {
+    "id": "razorpay",
+    "company": "Razorpay",
+    "sector": "Fintech & payments",
+    "city": "Bengaluru",
+    "site": "https://razorpay.com/",
+    "founders": [
+      { "name": "Harshil Mathur", "firstName": "Harshil", "role": "Co-founder & CEO", "background": "An IIT Roorkee graduate, he began building Razorpay after college in 2013 to improve how startups could accept payments.", "backgroundSourceName": "Razorpay, Unlock growth in COVID times", "backgroundSourceUrl": "https://razorpay.com/blog/?p=5194" },
+      { "name": "Shashank Kumar", "firstName": "Shashank", "role": "Co-founder & MD", "background": "Razorpay's founder story identifies him as Harshil Mathur's co-founder and college peer; together they set out to improve startup payments.", "backgroundSourceName": "Razorpay, Unlock growth in COVID times", "backgroundSourceUrl": "https://razorpay.com/blog/?p=5194" }
+    ],
+    "focus": "Payments and business finance products designed around the operational needs of startups and businesses.",
+    "emailSignal": "payment infrastructure and products for businesses",
+    "matchTags": ["fintech", "payments", "business software", "scale systems"],
+    "sourceName": "Razorpay, Unlock growth in COVID times",
+    "sourceUrl": "https://razorpay.com/blog/?p=5194",
+    "sourceNote": "Razorpay's own article identifies both co-founders and describes the startup payments problem they set out to solve.",
+    "sourceChecked": "2026-12-06",
+    "email": { "value": null, "status": "Not sourced" }
+  },
+  {
+    "id": "postman",
+    "company": "Postman",
+    "sector": "Developer tools & APIs",
+    "city": "Bengaluru",
+    "site": "https://www.postman.com/",
+    "founders": [
+      { "name": "Abhinav Asthana", "firstName": "Abhinav", "role": "Co-founder & CEO", "background": "He began his career at Yahoo and started Postman as a side project after running into API testing problems; he holds a B.E. (Hons) from BITS Pilani.", "backgroundSourceName": "Postman, Press media", "backgroundSourceUrl": "https://www.postman.com/company/press-media/" },
+      { "name": "Ankit Sobti", "firstName": "Ankit", "role": "Co-founder & CTO", "background": "He held engineering roles at Adobe and Yahoo, where he met Abhinav; his education includes a B.E. from NSUT and an MBA from ISB.", "backgroundSourceName": "Postman, Press media", "backgroundSourceUrl": "https://www.postman.com/company/press-media/" },
+      { "name": "Abhijit Kane", "firstName": "Abhijit", "role": "Co-founder & Product Architect", "background": "A software engineer, he worked at Adobe, Walmart and TeliportMe before joining Abhinav and Ankit to build Postman, Inc.", "backgroundSourceName": "Postman, Press media", "backgroundSourceUrl": "https://www.postman.com/company/press-media/" }
+    ],
+    "focus": "An API platform for designing, testing, documenting, and collaborating on software interfaces.",
+    "emailSignal": "API development and collaboration for software teams",
+    "matchTags": ["developer tools", "apis", "software engineering", "collaboration", "product engineering"],
+    "sourceName": "Postman, About Postman",
+    "sourceUrl": "https://www.postman.com/company/about-postman/",
+    "sourceNote": "Postman's about page names the three founders and explains the API-testing problem behind the product.",
+    "sourceChecked": "2026-12-06",
+    "email": { "value": null, "status": "Not sourced" }
+  },
+  {
+    "id": "skyroot",
+    "company": "Skyroot Aerospace",
+    "sector": "Aerospace & space systems",
+    "city": "Hyderabad",
+    "site": "https://www.skyroot.in/",
+    "founders": [
+      { "name": "Pawan Kumar Chandana", "firstName": "Pawan", "role": "Co-founder & CEO", "background": "Skyroot describes him as a space scientist turned entrepreneur who co-founded the company in 2018 to make launches more accessible and routine.", "backgroundSourceName": "Skyroot, About Skyroot", "backgroundSourceUrl": "https://www.skyroot.in/about-skyroot" },
+      { "name": "Naga Bharath Daka", "firstName": "Naga Bharath", "role": "Co-founder & CTO", "background": "Skyroot describes him as a space scientist turned entrepreneur who co-founded the company in 2018 around more accessible, routine launches.", "backgroundSourceName": "Skyroot, About Skyroot", "backgroundSourceUrl": "https://www.skyroot.in/about-skyroot" }
+    ],
+    "focus": "Launch vehicles engineered in Hyderabad, with a goal of making access to space more routine.",
+    "emailSignal": "designing launch vehicles and making access to space more routine",
+    "matchTags": ["aerospace", "space", "systems engineering", "hardware", "deep tech"],
+    "sourceName": "Skyroot, About Skyroot",
+    "sourceUrl": "https://www.skyroot.in/about-skyroot",
+    "sourceNote": "Skyroot's own about page names both co-founders and describes its launch-vehicle work in Hyderabad.",
+    "sourceChecked": "2026-12-06",
+    "email": { "value": null, "status": "Not sourced" }
+  },
+  {
+    "id": "freshworks",
+    "company": "Freshworks",
+    "sector": "Customer software & SaaS",
+    "city": "Chennai",
+    "site": "https://www.freshworks.com/",
+    "founders": [
+      { "name": "Girish Mathrubootham", "firstName": "Girish", "role": "Founder & Executive Chairman", "background": "He led Freshworks as CEO from 2010 to 2024 and took it from an idea to a Nasdaq-listed software company within a decade.", "backgroundSourceName": "Freshworks, Leadership", "backgroundSourceUrl": "https://www.freshworks.com/company/leadership/" }
+    ],
+    "focus": "Business software for customer and employee experiences, founded in Chennai and grown into a global SaaS company.",
+    "emailSignal": "business software for customer and employee teams",
+    "matchTags": ["saas", "customer software", "customer support"],
+    "sourceName": "Freshworks, Leadership",
+    "sourceUrl": "https://www.freshworks.com/company/leadership/",
+    "sourceNote": "Freshworks' leadership page identifies Girish Mathrubootham as founder and describes his role in building the company.",
+    "sourceChecked": "2026-12-06",
+    "email": { "value": null, "status": "Not sourced" }
+  },
+  {
+    "id": "ather",
+    "company": "Ather Energy",
+    "sector": "Clean mobility & climate tech",
+    "city": "Bengaluru",
+    "site": "https://www.atherenergy.com/",
+    "founders": [
+      { "name": "Tarun Mehta", "firstName": "Tarun", "role": "Co-founder & CEO", "background": "An IIT Madras Engineering Design graduate, he has more than a decade of EV-sector experience and has led Ather's product and growth since it began.", "backgroundSourceName": "Ather Energy, Sustainability Report FY 2023–25", "backgroundSourceUrl": "https://media.atherenergy.com/Ather-Sustainability-Report-FY23-FY24-FY25.pdf" },
+      { "name": "Swapnil Jain", "firstName": "Swapnil", "role": "Co-founder & CTO", "background": "An IIT Madras Engineering Design graduate, he helped conceptualise Ather and works on its technology roadmap and engineering culture.", "backgroundSourceName": "Ather Energy, Swapnil Jain bio", "backgroundSourceUrl": "https://press.atherenergy.com/wp-content/uploads/2023/04/Swapnils_BIO.pdf" }
+    ],
+    "focus": "Electric two-wheelers and the supporting mobility ecosystem, built by a product and engineering-led team.",
+    "emailSignal": "electric two-wheelers and the wider mobility ecosystem",
+    "matchTags": ["clean mobility", "climate tech", "electric vehicles", "hardware", "connected products"],
+    "sourceName": "Ather Energy, Governance",
+    "sourceUrl": "https://www.atherenergy.com/investor-relations/governance",
+    "sourceNote": "Ather's official governance page lists the co-founders and their current executive roles.",
+    "sourceChecked": "2026-12-06",
+    "email": { "value": null, "status": "Not sourced" }
+  },
+  {
+    "id": "zerodha",
+    "company": "Zerodha",
+    "sector": "Fintech & investing",
+    "city": "Bengaluru",
+    "site": "https://zerodha.com/",
+    "founders": [
+      { "name": "Nithin Kamath", "firstName": "Nithin", "role": "Founder & CEO", "background": "After a decade as a trader, he founded Zerodha in 2010 to address the obstacles he had experienced in the broking industry.", "backgroundSourceName": "Zerodha, About", "backgroundSourceUrl": "https://zerodha.com/about/" },
+      { "name": "Nikhil Kamath", "firstName": "Nikhil", "role": "Co-founder & CFO", "background": "Zerodha describes him as an experienced investor who heads the company's financial planning.", "backgroundSourceName": "Zerodha, About", "backgroundSourceUrl": "https://zerodha.com/about/" }
+    ],
+    "focus": "A bootstrapped online brokerage built to reduce friction and cost for Indian retail investors.",
+    "emailSignal": "a technology-led brokerage for Indian investors",
+    "matchTags": ["fintech", "investing", "financial products", "product engineering", "education"],
+    "sourceName": "Zerodha, About",
+    "sourceUrl": "https://zerodha.com/about/",
+    "sourceNote": "Zerodha's company page lists Nithin and Nikhil Kamath and describes the business and its product philosophy.",
+    "sourceChecked": "2026-12-06",
+    "email": { "value": null, "status": "Not sourced" }
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "name": "founderline-outreach",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A local-first, evidence-led founder outreach workspace for Indian product startups.",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs"
+  }
+}
